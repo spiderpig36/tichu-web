@@ -1,0 +1,24 @@
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: tichu-web/backend/Dockerfile
+      args:
+        TICHU_PUBLIC_BASE_URL: ${TICHU_PUBLIC_BASE_URL}
+        TICHU_JWT_SECRET: ${TICHU_JWT_SECRET}
+    environment:
+      TICHU_JWT_SECRET: ${TICHU_JWT_SECRET}
+      TICHU_PUBLIC_BASE_URL: ${TICHU_PUBLIC_BASE_URL}
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: tichu-web/frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"

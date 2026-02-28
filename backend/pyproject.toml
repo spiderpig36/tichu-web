@@ -1,0 +1,14 @@
+[project]
+name = "tichu-web-backend"
+version = "0.1.0"
+description = "FastAPI backend for Tichu web"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi==0.116.1",
+  "uvicorn[standard]==0.35.0",
+  "PyJWT==2.10.1",
+  "tichu",
+]
+
+[tool.uv.sources]
+tichu = { path = "../../tichu" }

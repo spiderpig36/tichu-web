@@ -6,7 +6,7 @@ COPY tichu-web/frontend/package.json /app/package.json
 RUN npm install
 
 COPY tichu-web/frontend /app
-ARG VITE_API_BASE_URL=http://localhost:8000
+ARG VITE_API_BASE_URL=/api
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 RUN npm run build
 

@@ -4,7 +4,6 @@ from functools import lru_cache
 import os
 
 from fastapi import Depends, FastAPI, HTTPException, status
-from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import AuthenticatedPlayer, TokenService, get_token_service, require_authenticated_player
 from app.game_manager import GameManager
@@ -35,13 +34,6 @@ def get_game_manager() -> GameManager:
 
 
 app = FastAPI(title="Tichu Web API", version="0.2.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 
 @app.get("/health")

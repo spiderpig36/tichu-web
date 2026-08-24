@@ -250,6 +250,7 @@ class GameManager:
                 self._serialize_player_state(idx, player_state, include_hand=idx == player_idx)
                 for idx, player_state in enumerate(game_state.player_states)
             ]
+            current_play_player_idx, current_play_cards = self._get_current_play(game_state.play_log)
             human_seats = [idx for idx, kind in enumerate(session.player_kinds) if kind == PlayerKind.HUMAN]
             occupied_human_seats = sorted(session.claimed_human_seats)
             open_human_seats = len(human_seats) - len(occupied_human_seats)
@@ -278,6 +279,8 @@ class GameManager:
                     if game_state.current_combination is not None
                     else None
                 ),
+                current_play_player_idx=current_play_player_idx,
+                current_play_cards=current_play_cards,
                 card_stack_count=len(game_state.card_stack),
                 player_rankings=list(game_state.player_rankings),
                 phase=session.phase,
@@ -285,6 +288,25 @@ class GameManager:
                 your_possible_actions=self._possible_actions(session, player_idx),
                 your_possible_plays=self._possible_plays(session, player_idx),
             )
+
+    def _get_current_play(self, play_log) -> tuple[int | None, list[CardDTO]]:
+        """Extract the latest non-pass non-tichu play from the play log.
+
+        Parameters:
+            play_log: Sequence of logged plays.
+        Returns:
+            tuple[int | None, list[CardDTO]]: Current play owner and serialized cards.
+        Exceptions raised:
+            None.
+        """
+
+        for player_idx, play in reversed(play_log):
+            if play == "pass" or play == "tichu":
+                continue
+            cards, _ = play
+            ordered_cards = sorted(list(cards), key=lambda card: (card.value, card.color.value))
+            return player_idx, [self._serialize_card(card) for card in ordered_cards]
+        return None, []
 
     def submit_push(self, game_id: str, player_idx: int, card_indices: list[int]) -> None:
         """Submit push cards for one authenticated human player.

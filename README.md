@@ -24,6 +24,7 @@ This folder contains:
 - `POST /games/{game_id}/start` starts the game from lobby.
 - All game state/action endpoints require bearer auth.
 - Only the authenticated player's own hand is returned in full; other players only expose counts.
+- Browser requests are same-origin through `/api` proxy paths; backend does not allow open CORS.
 
 ## Run with Docker Compose
 
@@ -36,6 +37,8 @@ docker compose up --build
 Frontend: `http://localhost:5173`
 
 Backend: `http://localhost:8000`
+
+In Docker, frontend proxies `/api/*` to backend.
 
 ## Run Backend Standalone With uv
 
@@ -67,3 +70,6 @@ npm run dev
 ```
 
 Frontend dev URL: `http://localhost:5173`
+
+In local development, Vite proxies `/api/*` to `http://localhost:8000`.
+You can change this via `VITE_PROXY_TARGET` in `.env`.

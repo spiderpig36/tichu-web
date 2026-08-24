@@ -159,6 +159,8 @@ class GameStateResponse(BaseModel):
         winning_player_idx: Current trick winner seat.
         current_wish: Current Mah Jong wish value.
         current_combination: Current trick combination summary.
+        current_play_player_idx: Player index of the currently leading play.
+        current_play_cards: Cards in the currently leading play.
         card_stack_count: Number of cards in table stack.
         player_rankings: Finished players in order.
         phase: Current game phase.
@@ -186,6 +188,8 @@ class GameStateResponse(BaseModel):
     winning_player_idx: int
     current_wish: int | None
     current_combination: str | None
+    current_play_player_idx: int | None
+    current_play_cards: list[CardDTO]
     card_stack_count: int
     player_rankings: list[int]
     phase: Literal["lobby", "push", "play", "ended"]

@@ -1,18 +1,19 @@
 services:
   backend:
+    env_file:
+      - ./.env
     build:
       context: ..
       dockerfile: tichu-web/backend/Dockerfile
       args:
         TICHU_PUBLIC_BASE_URL: ${TICHU_PUBLIC_BASE_URL}
         TICHU_JWT_SECRET: ${TICHU_JWT_SECRET}
-    environment:
-      TICHU_JWT_SECRET: ${TICHU_JWT_SECRET}
-      TICHU_PUBLIC_BASE_URL: ${TICHU_PUBLIC_BASE_URL}
     ports:
       - "8000:8000"
 
   frontend:
+    env_file:
+      - ./.env
     build:
       context: ..
       dockerfile: tichu-web/frontend/Dockerfile

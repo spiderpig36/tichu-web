@@ -124,3 +124,9 @@ The sibling `tichu` engine and combination tests, including approved regression 
 ## Special-card sounds
 
 Original synthesized cues accompany Dragon (growl), Phoenix (rising shimmer), Dog (double bark), and Mah Jong (chirps). Every special card in a played combination is detected, including a straight containing both Phoenix and Mah Jong. Existing event IDs prevent replay during polling, and joining a table skips historical cues. **Sounds on/off** controls effects independently of music and remembers the preference. Audio unlocks after an initial click or key press; leaving a table stops active cues. Regenerate the four local WAV files with `python3 assets/compose_card_sounds.py` (standard library only).
+
+## Switchable backgrounds
+
+The **Background** selector offers Garden, Mountain, and Cityscape in both the lobby and active games. Your choice is saved locally. Switching keeps your camera, seat, selected cards and game state; the current scene stays visible until the next model is ready. Mountain provides snowy peaks, conifers and a glacial lake. Cityscape places the table on a rooftop promenade among illuminated towers. Both reuse the garden's exact table geometry and coordinates.
+
+Editable sources are `assets/mountain.blend` and `assets/cityscape.blend`, with matching GLBs in `frontend/public/models/`. Regenerate both with `blender --background --python assets/build_backgrounds.py` after generating the garden.

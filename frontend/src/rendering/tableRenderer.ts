@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Backgrounds } from '../backgrounds';
 import { cardSounds } from '../cardSounds';
 import { specialCards } from '../specialCards';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -18,6 +19,7 @@ export function cardImage(card: CardDTO): string {
 /** Persistent WebGL garden, pickable 3D hands and synchronized table animations. */
 export class TableRenderer {
   private scene = new THREE.Scene();
+  private backgrounds:Backgrounds;
   private camera = new THREE.PerspectiveCamera(48, 1, .05, 100);
   private renderer: THREE.WebGLRenderer;
   private controls: OrbitControls;
@@ -79,7 +81,7 @@ export class TableRenderer {
     this.controls.enableDamping=true;this.controls.enablePan=false;this.controls.minDistance=4;this.controls.maxDistance=22;
     this.controls.maxPolarAngle=Math.PI*.48;
     this.resetCamera(false);
-    void this.loadGarden(report);
+    this.backgrounds=new Backgrounds(this.scene,container.parentElement!,sun);
     for(const kind of ['dragon','phoenix','dog','bird']) new GLTFLoader().load(`/models/${kind}.glb?v=3`,g=>this.prototypes.set(kind,{scene:g.scene,animations:g.animations}),undefined,()=>{});
     this.renderer.domElement.addEventListener('pointerdown',this.pointerDown);
     this.renderer.domElement.addEventListener('pointerup',this.pointerUp);
@@ -87,27 +89,6 @@ export class TableRenderer {
     this.resizeObserver.observe(container);
     this.renderer.setAnimationLoop(this.animate);
     this.resize();
-  }
-
-  /** Load and retry the garden when assets are still being generated or the connection fails.
-   * @param report Loading status callback.
-   */
-  private async loadGarden(report:(message:string)=>void):Promise<void> {
-    for(let attempt=0;attempt<5&&!this.dead;attempt++) {
-      try {
-        const response=await fetch(`/models/garden-detailed.glb?v=3&attempt=${attempt}`,{cache:'no-store'});
-        if(!response.ok)throw new Error(`HTTP ${response.status}`);
-        const bytes=await response.arrayBuffer();
-        if(new DataView(bytes).getUint32(0,true)!==0x46546c67)throw new Error('The server returned a page instead of the garden model');
-        const gltf=await new GLTFLoader().parseAsync(bytes,'/models/');
-        if(this.dead)return;
-        gltf.scene.traverse(object=>{if(object instanceof THREE.Mesh){object.castShadow=true;object.receiveShadow=true;}});
-        this.scene.add(gltf.scene);report('');return;
-      }catch(error){
-        report(attempt<4?'Loading the garden… retrying connection.':`Garden could not load: ${error instanceof Error?error.message:'unknown error'}. Reload to retry.`);
-        if(attempt<4)await new Promise(resolve=>window.setTimeout(resolve,1500));
-      }
-    }
   }
 
   /** Clear the departed game's objects and restore the garden camera. */
@@ -307,7 +288,7 @@ export class TableRenderer {
 
   /** Release WebGL resources and all registered listeners. */
   dispose():void {
-    cardSounds.stop();this.dead=true;this.renderer.setAnimationLoop(null);for(const effect of [...this.effects.children])this.removeEffect(effect);this.resizeObserver.disconnect();this.controls.dispose();
+    this.backgrounds.dispose();cardSounds.stop();this.dead=true;this.renderer.setAnimationLoop(null);for(const effect of [...this.effects.children])this.removeEffect(effect);this.resizeObserver.disconnect();this.controls.dispose();
     this.renderer.domElement.removeEventListener('pointerdown',this.pointerDown);this.renderer.domElement.removeEventListener('pointerup',this.pointerUp);
     this.scene.traverse((obj)=>{if(obj instanceof THREE.Mesh)obj.geometry.dispose();});
     this.textures.forEach(t=>t.dispose());this.materialCache.forEach(m=>m.dispose());this.edge.dispose();this.renderer.dispose();this.renderer.domElement.remove();

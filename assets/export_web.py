@@ -29,6 +29,6 @@ def export_web(path):
 
 if __name__ == '__main__':
     root = Path(__file__).resolve().parents[1]
-    for kind in ['garden-detailed', 'dragon', 'phoenix', 'dog', 'bird']:
+    for kind in ['garden-detailed', 'mountain', 'cityscape', 'dragon', 'phoenix', 'dog', 'bird']:
         bpy.ops.wm.open_mainfile(filepath=str(root / 'assets' / f'{kind}.blend'))
         export_web(root / 'frontend/public/models' / f'{kind}.glb')

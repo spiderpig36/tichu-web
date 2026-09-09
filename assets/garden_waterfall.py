@@ -45,6 +45,20 @@ def water_ribbon(name, levels, mat):
     for loop in obj.data.loops: uv.data[loop.index].uv=coords[loop.vertex_index]
 
 
+def clear_summit_rocks():
+    """Trim supporting crags below the pavilion foundation so the floor remains unobstructed."""
+    for obj in bpy.context.scene.objects:
+        if obj.type!='MESH' or not obj.name.startswith(('Waterfall rear escarpment','Waterfall crag','Waterfall fractured ledge')):
+            continue
+        points=[obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+        if max(p.x for p in points)<-11.6 or min(p.x for p in points)>-8.4 or max(p.y for p in points)<-15.1 or min(p.y for p in points)>-12.3:
+            continue
+        for vertex in obj.data.vertices:
+            point=obj.matrix_world @ vertex.co
+            point.z=min(point.z,4.18)
+            vertex.co=obj.matrix_world.inverted() @ point
+
+
 def summit_pavilion():
     """Place a small open pavilion with curved jade tiles above the waterfall."""
     wood=material('Waterfall pavilion vermilion',(.27,.065,.035))
@@ -118,4 +132,5 @@ def waterfall():
             for side in (-1,1):
                 crag('Stream bank pebble',(x+side*(width+.15),y,0),(.22,.25,random.uniform(.21,.36)),random.choice(palette))
     water_ribbon('Curving stream into pond',levels,flowing)
+    clear_summit_rocks()
     summit_pavilion()

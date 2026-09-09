@@ -82,7 +82,7 @@ for x,y,h,red_tree,willow in ((-13,9,7,False,True),(-12,-8,6,False,False),(9,10,
 curved_path()
 for x,y,h,color in ((8.5,.5,1.45,0),(9.3,2.9,1.7,0),(8.1,5.7,1.35,1),(10.8,5,1.6,0),(11.4,1.1,1.2,1)):
     flowering_shrub(x,y,h,color)
-for x,y in ((-4,-4),(4,-4),(-4,4),(4,4),(6,8)):
+for x,y in ((-4,-4),(4,-4),(-4,4),(4,4),(7.8,8)):
     box('Stone lantern base',(x,y,.35),(.45,.45,.6),stone,.04)
     box('Stone lantern glow',(x,y,.85),(.3,.3,.4),lanternmat)
     roof('Stone lantern cap',(x,y,1.05),.42,.42,.3,roofmat)

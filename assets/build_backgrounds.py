@@ -14,6 +14,28 @@ def prepare():
     random.seed(47)
 
 
+def mountain_terrain():
+    """Build muted green foothill ground beneath the mountain ring and surrounding mist."""
+    earth=material('Mountain meadow earth',(.16,.23,.13))
+    vertices=[]
+    count=65
+    for row in range(count):
+        y=-120+row*240/(count-1)
+        for column in range(count):
+            x=-120+column*240/(count-1)
+            distance=math.hypot(x,y)
+            rise=max(0,min(1,(distance-25)/15))
+            height=-.38+rise*(.5+.55*math.sin(x*.13)*math.cos(y*.17)+.3*math.sin((x+y)*.21))
+            vertices.append((x,y,height))
+    faces=[(r*count+c,r*count+c+1,(r+1)*count+c+1,(r+1)*count+c) for r in range(count-1) for c in range(count-1)]
+    mesh=bpy.data.meshes.new('Rolling mountain meadow')
+    mesh.from_pydata(vertices,[],faces)
+    obj=bpy.data.objects.new('Mountain foothill ground',mesh)
+    bpy.context.collection.objects.link(obj)
+    mesh_finish(obj,obj.name,earth)
+    for face in mesh.polygons: face.use_smooth=True
+
+
 def mountain_peak(x,y,radius,height,rock,snow):
     """Construct an irregular layered rocky summit with a snow cap.
 
@@ -88,6 +110,7 @@ def export_environment(name,sky):
 
 if '--city-only' not in sys.argv:
     prepare()
+    mountain_terrain()
     rock=material('Blue alpine slate',(.2,.28,.32))
     snow=material('Summit snow',(.83,.89,.91))
     for i in range(15):

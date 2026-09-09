@@ -258,7 +258,7 @@ export class TableRenderer {
   /** Advance authored joint animations, creature paths and camera damping. */
   private animate=():void=>{
     const now=performance.now(),delta=Math.min((now-this.lastFrame)/1000,.1);this.lastFrame=now;
-    this.controls.update();
+    this.controls.update();this.backgrounds.update(now/1000);
     for(const mesh of this.table.children){if(mesh.userData.target)mesh.position.lerp(mesh.userData.target,1-Math.exp(-8*delta));}
     for(const effect of [...this.effects.children]){
       const age=(now-effect.userData.born)/1000,kind=effect.userData.kind;

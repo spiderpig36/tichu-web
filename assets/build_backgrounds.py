@@ -1,4 +1,4 @@
-"""Build mountain and cityscape environments around the existing playable table."""
+"""Build distant mountain and cityscape models for the permanent garden."""
 
 import sys
 from pathlib import Path
@@ -8,11 +8,9 @@ from export_web import export_web
 
 
 def prepare():
-    """Reuse the garden's exact table, benches and terrace coordinates in a fresh scene."""
-    bpy.ops.wm.open_mainfile(filepath=str(ROOT/'assets/garden-detailed.blend'))
-    keep=('Stone terrace','Terrace paver','Solid walnut tabletop','Table edge','Carved table leg','Brass foot','Garden bench','Bench foot')
-    for obj in list(bpy.data.objects):
-        if not obj.name.startswith(keep):bpy.data.objects.remove(obj,do_unlink=True)
+    """Start a scenery-only scene with no table or garden geometry."""
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.object.delete(use_global=False)
     random.seed(47)
 
 
@@ -41,22 +39,6 @@ def mountain_peak(x,y,radius,height,rock,snow):
     bpy.context.collection.objects.link(obj)
     mesh.materials.append(rock);mesh.materials.append(snow)
     for face in mesh.polygons:face.material_index=1 if face.index>=count*2 else 0
-
-
-def pine(x,y,height,trunk,needles):
-    """Create a tiered alpine conifer with tapered foliage.
-
-    Parameters:
-        x: Ground X coordinate.
-        y: Ground Y coordinate.
-        height: Tree height.
-        trunk: Bark material.
-        needles: Foliage material.
-    """
-    beam('Alpine pine trunk',(x,y,-.1),(x,y,height*.8),.095,trunk)
-    for j in range(4):
-        bpy.ops.mesh.primitive_cone_add(vertices=10,radius1=height*(.26-j*.045),radius2=0,depth=height*.46,location=(x,y,height*(.37+j*.16)))
-        mesh_finish(bpy.context.object,'Layered alpine pine',needles)
 
 
 def export_environment(name,sky):
@@ -90,29 +72,13 @@ def export_environment(name,sky):
 prepare()
 rock=material('Blue alpine slate',(.2,.28,.32))
 snow=material('Summit snow',(.83,.89,.91))
-meadow=material('Alpine meadow',(.11,.23,.16))
-needles=material('Evergreen needles',(.025,.12,.09))
-trunk=material('Alpine bark',(.13,.085,.045))
-lake=material('Turquoise glacial lake',(.035,.29,.34),.19,.25)
-box('Mountain landscape',(0,0,-.6),(90,90,.8),meadow)
-sphere('Glacial lake',(-14,7,-.08),(7,14,.12),lake,64)
 for i in range(15):
     a=i*math.tau/15
-    distance=random.uniform(29,37)
+    distance=random.uniform(43,51)
     mountain_peak(math.cos(a)*distance,math.sin(a)*distance,random.uniform(6,10),random.uniform(10,23),rock,snow)
-for i in range(28):
-    a=i*2.399
-    distance=random.uniform(10,22)
-    x,y=math.cos(a)*distance,math.sin(a)*distance
-    if x<-7 and -8<y<23:continue
-    pine(x,y,random.uniform(2.8,5.5),trunk,needles)
-for i in range(27):
-    a=i*math.tau/27
-    sphere('Terrace alpine boulder',(math.cos(a)*7.2,math.sin(a)*7.2,-.04),(.55,.45,.35),rock)
 export_environment('mountain',(.35,.46,.55))
 
 prepare()
-concrete=material('Rooftop basalt',(.13,.17,.23))
 cityground=material('City streets',(.055,.07,.11))
 metals=material('Brushed rooftop metal',(.3,.4,.46),.3,.6)
 facades=[material(f'Skyline facade {i}',(.055+i*.018,.09+i*.017,.15+i*.018),.33,.35) for i in range(4)]
@@ -124,20 +90,10 @@ cyan=material('Cyan crown light',(.07,.53,.66))
 shader=cyan.node_tree.nodes.get('Principled BSDF')
 shader.inputs['Emission Color' if 'Emission Color' in shader.inputs else 'Emission'].default_value=(.04,.65,.9,1)
 shader.inputs['Emission Strength'].default_value=2
-box('City below terrace',(0,0,-6.2),(110,110,.5),cityground)
-box('Rooftop tower base',(0,0,-3.15),(17.7,17.7,5.3),facades[0])
-box('Rooftop promenade',(0,0,-.3),(18,18,.45),concrete)
-for side in (-1,1):
-    for i in range(13):
-        v=-8.5+i*17/12
-        beam('Roof perimeter upright',(side*8.5,v,0),(side*8.5,v,.9),.035,metals)
-        beam('Roof perimeter upright',(v,side*8.5,0),(v,side*8.5,.9),.035,metals)
-    for z in (.5,.9):
-        beam('Roof perimeter rail',(side*8.5,-8.5,z),(side*8.5,8.5,z),.035,metals)
-        beam('Roof perimeter rail',(-8.5,side*8.5,z),(8.5,side*8.5,z),.035,metals)
+box('Distant city ground',(0,0,-6.2),(160,160,.5),cityground)
 for i in range(26):
     a=i*math.tau/26
-    distance=random.uniform(23,38)
+    distance=random.uniform(39,54)
     x,y=math.cos(a)*distance,math.sin(a)*distance
     width=random.uniform(2.8,4.7)
     depth=random.uniform(2.8,4.7)

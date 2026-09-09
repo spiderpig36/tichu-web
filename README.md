@@ -125,8 +125,12 @@ The sibling `tichu` engine and combination tests, including approved regression 
 
 Original synthesized cues accompany Dragon (growl), Phoenix (rising shimmer), Dog (double bark), and Mah Jong (chirps). Every special card in a played combination is detected, including a straight containing both Phoenix and Mah Jong. Existing event IDs prevent replay during polling, and joining a table skips historical cues. **Sounds on/off** controls effects independently of music and remembers the preference. Audio unlocks after an initial click or key press; leaving a table stops active cues. Regenerate the four local WAV files with `python3 assets/compose_card_sounds.py` (standard library only).
 
-## Switchable backgrounds
+## Scenery beyond the garden
 
-The **Background** selector offers Garden, Mountain, and Cityscape in both the lobby and active games. Your choice is saved locally. Switching keeps your camera, seat, selected cards and game state; the current scene stays visible until the next model is ready. Mountain provides snowy peaks, conifers and a glacial lake. Cityscape places the table on a rooftop promenade among illuminated towers. Both reuse the garden's exact table geometry and coordinates.
+The garden, table, pond and pavilion always remain visible. **Background** changes only the scenery outside the walls: Open sky, Mountain, or Cityscape. Your choice is saved locally, and changing it preserves the camera and game state. A visible sun supplies directional light in every view.
 
-Editable sources are `assets/mountain.blend` and `assets/cityscape.blend`, with matching GLBs in `frontend/public/models/`. Regenerate both with `blender --background --python assets/build_backgrounds.py` after generating the garden.
+The open front boundary is closed by a rock formation joining both side walls. A waterfall runs down its face into a curved stream feeding the pond. The water surfaces are authored in Blender; animated highlights and downstream ripples are added by `frontend/src/gardenAtmosphere.ts`.
+
+`assets/garden-detailed.blend` contains the permanent garden. `assets/mountain.blend` and `assets/cityscape.blend` contain distant scenery only. Regenerate the garden with `assets/build_garden.py` and the distant models with `assets/build_backgrounds.py`. `assets/garden_waterfall.py` defines the rocks and watercourse.
+
+Render previews of the combined garden and scenery with `blender --background --python assets/render_background_previews.py`.

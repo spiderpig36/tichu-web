@@ -7,6 +7,7 @@ from garden_geometry import *
 from export_web import export_web
 from garden_details import tree, tiled_roof, pavilion_details, moon_gate, plaster
 from garden_landscaping import curved_path, flowering_shrub
+from garden_waterfall import waterfall
 
 box('Garden ground', (0,0,-.3), (45,45,.5), grass)
 box('Stone terrace', (0,0,-.01), (10,10,.18), stone, .1)
@@ -30,6 +31,8 @@ for x,y,rot in ((0,3.1,0),(0,-3.1,0),(-3.8,0,math.pi/2),(3.8,0,math.pi/2)):
 sphere('Pond', (-9.9,1,-.02), (4.1,7,.17), water, 64)
 for i in range(60):
     a = i*math.tau/60
+    if math.sin(a)<-.985:
+        continue
     sphere('Pond border rock', (-9.9+4.1*math.cos(a),1+7*math.sin(a),.05), (.35+random.random()*.25,.35,.25), stone)
 for i in range(18):
     x,y = -9.9+random.uniform(-2.7,2.7),1+random.uniform(-5,5)
@@ -73,6 +76,7 @@ for x in (-16,16):
     box('Garden perimeter wall', (x,3,1.25), (.3,30,2.8), plaster)
     box('Wall coping', (x,3,2.7), (.65,30,.15), roofmat)
 moon_gate()
+waterfall()
 for x,y,h,red_tree,willow in ((-13,9,7,False,True),(-12,-8,6,False,False),(9,10,5.8,True,False),(12,-6,6,False,False),(-4,14,7,False,True)):
     tree(x,y,h,red_tree,willow)
 curved_path()

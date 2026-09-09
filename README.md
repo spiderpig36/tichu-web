@@ -50,7 +50,7 @@ Each browser tab stores its own seat credentials in session storage. Reloading r
 - Pass with the button or P. Passing is disallowed when leading an empty table or when the Mah Jong wish must be fulfilled.
 - Call Tichu before playing your first card, including before your ordinary turn.
 - Choose a rank or no wish when playing the Mah Jong, including inside a straight.
-- Choose the interpretation for an ambiguous Phoenix combination.
+- Phoenix automatically uses the strongest valid interpretation of your selected cards.
 - Choose an opponent to receive a Dragon trick only after that trick is won.
 - Bombs can interrupt another player's turn. Four-of-a-kind and straight bombs use their own strength ordering.
 - **Look around** enables orbit and zoom; **↺** or Escape restores the seated view.
@@ -71,7 +71,7 @@ New strategic seats use API kind `greedy`. The legacy API kind `minimax` also ma
 ## Architecture and limits
 
 - `backend/app/game_manager.py`: authoritative lobby and round lifecycle; ordered exchanges; turn, wish, Dragon and scoring decisions; private snapshots; public animation events.
-- `backend/app/rules.py`: web-specific combination corrections, cached exhaustive hand combinations and Phoenix interpretation. Reuses `tichu` card, combination and state types.
+- The `tichu` engine owns combination classification, legal moves, action availability, decision phases, exchanges, trick resolution and scoring. The backend translates HTTP requests into engine methods and publishes private snapshots and animation events.
 - `frontend/src/appController.ts`: invitations, polling, decisions, selection and UI.
 - `frontend/src/rendering/tableRenderer.ts`: persistent WebGL renderer, asset loading, picking, cards, camera and effects.
 - State updates use short HTTP polling intervals and server locking. Optional revision checks reject stale play submissions.

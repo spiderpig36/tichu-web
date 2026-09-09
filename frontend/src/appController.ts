@@ -20,7 +20,7 @@ export class AppController {
   private noticeTimer:number|undefined;
   private busy=false;
   private polling=false;
-  private modal:'wish'|'phoenix'|null=null;
+  private modal:'wish'|null=null;
   private wish:number|null=null;
   private screen:'home'|'create'|'join'='home';
   private invite=new URL(location.href).searchParams.get('join')??'';
@@ -85,13 +85,12 @@ export class AppController {
   /** Submit a server decision using an optimistic state revision.
    * @param action Decision name.
    * @param argument Optional wish or Dragon recipient.
-   * @param phoenixValue Optional resolved Phoenix combination value.
    */
-  private async action(action:Action,argument:number|null=null,phoenixValue?:number):Promise<void>{
+  private async action(action:Action,argument:number|null=null):Promise<void>{
     if(!this.session||!this.state)return;
     const session=this.session;
     await this.perform(async()=>{
-      await this.api.submitPlay(session.gameId,session.token,{action,argument,card_indices:Array.from(this.selected),revision:this.state!.revision,phoenix_value:phoenixValue});
+      await this.api.submitPlay(session.gameId,session.token,{action,argument,card_indices:Array.from(this.selected),revision:this.state!.revision});
       this.selected.clear();this.modal=null;
     });
   }
@@ -111,19 +110,12 @@ export class AppController {
    */
   private interpretations(){const selected=Array.from(this.selected).sort((a,b)=>a-b).join(',');return this.state?.play_interpretations.filter(p=>p.indices.join(',')===selected)??[];}
 
-  /** Validate a play and ask for any necessary Mah Jong or Phoenix decision. */
+  /** Validate a play and ask for any necessary Mah Jong wish. */
   private async play():Promise<void>{
     if(!this.state||!this.interpretations().length||this.busy)return;
     const hand=this.state.players[this.state.player_idx].hand??[];
     if(Array.from(this.selected).some(i=>hand[i].value===1)){this.modal='wish';this.render();return;}
-    this.wish=null;await this.resolvePhoenix();
-  }
-
-  /** Offer ambiguous Phoenix interpretations before sending a legal play. */
-  private async resolvePhoenix():Promise<void>{
-    const values=new Set(this.interpretations().map(p=>p.value));
-    if(values.size>1){this.modal='phoenix';this.render();return;}
-    await this.action('play',this.wish,this.interpretations()[0]?.value);
+    this.wish=null;await this.action('play');
   }
 
   /** Dispatch form submissions without page navigation.
@@ -145,8 +137,7 @@ export class AppController {
     else if(action==='start'&&this.session)void this.perform(()=>this.api.startGame(this.session!.gameId,this.session!.token));
     else if(action==='play')void this.play();
     else if(action==='push'&&this.session)void this.perform(async()=>{await this.api.submitPush(this.session!.gameId,this.session!.token,Array.from(this.selected));this.selected.clear();});
-    else if(action==='wish'){this.wish=button.dataset.value==='none'?null:Number(button.dataset.value);void this.resolvePhoenix();}
-    else if(action==='phoenix')void this.action('play',this.wish,Number(button.dataset.value));
+    else if(action==='wish'){this.wish=button.dataset.value==='none'?null:Number(button.dataset.value);void this.action('play',this.wish);}
     else if(action==='cancel'){this.modal=null;this.render();}
     else if(action==='dragon')void this.action('dragon',Number(button.dataset.value));
     else if(['pass','tichu','grand_tichu','decline_grand','next_round'].includes(action))void this.action(action as Action);
@@ -230,7 +221,7 @@ export class AppController {
   /** Render the pending special-card decision.
    * @returns Modal markup.
    */
-  private modalMarkup():string{return `<div class="modal-shade"><section class="panel modal" role="dialog" aria-modal="true" aria-label="${this.modal==='wish'?'Mah Jong wish':'Phoenix interpretation'}"><span class="eyebrow">${this.modal==='wish'?'THE MAH JONG':'THE PHOENIX'}</span><h2>${this.modal==='wish'?'Make a wish':'Choose your combination'}</h2>${this.modal==='wish'?`<p>The next player able to play this rank must do so.</p><div class="rank-grid">${Array.from({length:13},(_,i)=>`<button data-action="wish" data-value="${i+2}">${this.rank(i+2)}</button>`).join('')}</div><button data-action="wish" data-value="none">No wish</button>`:`<div class="choices">${this.interpretations().map(p=>`<button data-action="phoenix" data-value="${p.value}">${escape(p.label)}</button>`).join('')}</div>`}<button class="quiet" data-action="cancel">Cancel</button></section></div>`;}
+  private modalMarkup():string{return `<div class="modal-shade"><section class="panel modal" role="dialog" aria-modal="true" aria-label="Mah Jong wish"><span class="eyebrow">THE MAH JONG</span><h2>Make a wish</h2><p>The next player able to play this rank must do so.</p><div class="rank-grid">${Array.from({length:13},(_,i)=>`<button data-action="wish" data-value="${i+2}">${this.rank(i+2)}</button>`).join('')}</div><button data-action="wish" data-value="none">No wish</button><button class="quiet" data-action="cancel">Cancel</button></section></div>`;}
 
   /** Render the garden's start, create and invitation entry screens. */
   private renderMenu():void{

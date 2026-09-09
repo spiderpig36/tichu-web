@@ -20,7 +20,7 @@ export type PlayerKind = "human" | "random" | "greedy" | "minimax";
  * Exceptions raised:
  *     None.
  */
-export type Phase = "lobby" | "grand" | "push" | "play" | "dragon" | "round_end" | "ended";
+export type Phase = "lobby" | "grand" | "push" | "play" | "wish" | "dragon" | "round_end" | "ended";
 
 /**
  * Frontend views.

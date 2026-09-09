@@ -102,7 +102,7 @@ export class ApiClient {
   async submitPlay(
     gameId: string,
     token: string,
-    payload: { action: Action; card_indices: number[]; argument?: number | null; revision?: number; phoenix_value?: number }
+    payload: { action: Action; card_indices: number[]; argument?: number | null; revision?: number }
   ): Promise<void> {
     await this.post(`/games/${gameId}/actions/play`, payload, token);
   }

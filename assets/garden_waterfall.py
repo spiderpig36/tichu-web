@@ -77,7 +77,7 @@ def waterfall():
     palette=[material('Waterfall limestone '+str(i),(.21+i*.045,.245+i*.045,.225+i*.04)) for i in range(5)]
     moss=material('Waterfall moss',(.075,.17,.065))
     falling=material('Waterfall flowing water',(.24,.58,.64),.18)
-    flowing=material('Stream flowing water',(.08,.32,.34),.2)
+    flowing=material('Stream flowing water',(.025,.17,.18),.13,.4)
     random.seed(82)
     for i in range(40):
         x=-16+i*32/39
@@ -106,11 +106,15 @@ def waterfall():
     levels=[]
     for i in range(61):
         t=i/60
-        y=-10.5+5.2*t
+        y=-10.5+5.8*t
         x=-10-.5*math.sin(t*math.pi*2)+.1*t
-        width=.65+.06*math.sin(t*math.pi)
-        levels.append((x,y,.21-.06*t,width))
-        if i%4==0 and i<55:
+        mouth=max(0,min(1,(t-.72)/.28))
+        mouth=mouth*mouth*(3-2*mouth)
+        width=.65+.06*math.sin(t*math.pi)+.25*mouth
+        pond_height=-.02+.17*math.sqrt(max(0,1-((x+9.9)/4.1)**2-((y-1)/7)**2))
+        height=(.21-.06*t)*(1-mouth)+(pond_height+.006)*mouth
+        levels.append((x,y,height,width))
+        if i%4==0 and i<45:
             for side in (-1,1):
                 crag('Stream bank pebble',(x+side*(width+.15),y,0),(.22,.25,random.uniform(.21,.36)),random.choice(palette))
     water_ribbon('Curving stream into pond',levels,flowing)

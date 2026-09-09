@@ -17,28 +17,32 @@ export class GardenAtmosphere {
     this.scene.add(this.sun);
   }
 
-  /** Apply moving highlights to the authored waterfall and stream surfaces.
+  /** Shade connected garden water using downstream coordinates restored from glTF’s flipped UVs.
    * @param garden Loaded garden hierarchy.
    */
   attachWater(garden:THREE.Group):void{
     garden.traverse(obj=>{
       if(!(obj instanceof THREE.Mesh)||Array.isArray(obj.material))return;
       const name=obj.material.name;
-      if(!['Waterfall flowing water','Stream flowing water'].includes(name))return;
+      if(!['Waterfall flowing water','Stream flowing water','Pond water'].includes(name))return;
       obj.material.dispose();
       obj.material=new THREE.ShaderMaterial({
-        uniforms:{time:this.time,falling:{value:name.startsWith('Waterfall')?1:0}},
+        uniforms:{time:this.time,falling:{value:name.startsWith('Waterfall')?1:0},pond:{value:name==='Pond water'?1:0}},
         vertexShader:`
           varying vec2 flow;
+          varying vec3 world;
           void main(){
-            flow=uv;
+            flow=vec2(uv.x,1.0-uv.y);
+            world=(modelMatrix*vec4(position,1.0)).xyz;
             gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
           }
         `,
         fragmentShader:`
           varying vec2 flow;
+          varying vec3 world;
           uniform float time;
           uniform float falling;
+          uniform float pond;
           /** Return deterministic lattice noise for a two-dimensional coordinate. */
           float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
           /** Interpolate continuous noise at the supplied surface coordinate. */
@@ -55,12 +59,17 @@ export class GardenAtmosphere {
             float detail=noise(p*5.07+13.4);
             float current=broad*.55+fine*.3+detail*.15;
             float strands=smoothstep(.43,.82,current);
-            float impact=mix(exp(-flow.y*2.7),smoothstep(3.7,4.8,flow.y),falling);
+            float impact=mix(exp(-flow.y*2.7),smoothstep(3.7,4.8,flow.y),falling)*(1.0-pond);
             float foam=smoothstep(.43,.77,fine*.65+detail*.35)*impact*.65;
-            vec3 base=mix(vec3(.075,.24,.245),vec3(.15,.43,.46),falling);
-            vec3 color=mix(base,vec3(.65,.83,.8),strands*mix(.22,.75,falling));
+            float mouth=1.0-smoothstep(4.8,6.1,world.z);
+            float calm=max(pond,mouth*(1.0-falling));
+            float surfaceNoise=noise(world.xz*2.0+vec2(time*.04,-time*.07));
+            vec3 base=mix(vec3(.025,.17,.18),vec3(.15,.43,.46),falling);
+            base+=vec3(.018,.025,.023)*surfaceNoise*(1.0-falling);
+            vec3 color=mix(base,vec3(.65,.83,.8),strands*mix(.045,.75,falling)*(1.0-calm));
             color=mix(color,vec3(.88,.94,.91),foam);
-            gl_FragColor=vec4(color,.96);
+            float fade=(1.0-pond)*(1.0-falling)*smoothstep(.72,1.0,mouth);
+            gl_FragColor=vec4(color,1.0-fade);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>
           }

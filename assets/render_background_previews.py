@@ -12,8 +12,8 @@ for name in ('garden-detailed','mountain','cityscape','waterfall'):
         bpy.ops.import_scene.gltf(filepath=str(ROOT/'frontend/public/models'/f'{name}.glb'))
     camera=scene.camera
     if name=='waterfall':
-        camera.location=(6,1,10)
-        camera.rotation_euler=(Vector((-8,-10,1.5))-camera.location).to_track_quat('-Z','Y').to_euler()
+        camera.location=(-5,-3,6)
+        camera.rotation_euler=(Vector((-10,-12,3.3))-camera.location).to_track_quat('-Z','Y').to_euler()
         camera.data.lens=32
     scene.render.filepath=str(ROOT/'assets'/f'{name}-preview.png')
     bpy.ops.render.render(write_still=True)

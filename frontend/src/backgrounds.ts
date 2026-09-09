@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MountainMist } from './mountainMist';
 import { GardenAtmosphere } from './gardenAtmosphere';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -14,6 +15,7 @@ export class Backgrounds {
   private garden:THREE.Group|null=null;
   private gardenLoading:Promise<THREE.Group>;
   private atmosphere:GardenAtmosphere;
+  private mist=new MountainMist();
   private panel:HTMLElement;
   private select:HTMLSelectElement;
   private status:HTMLElement;
@@ -33,7 +35,7 @@ export class Backgrounds {
     this.panel=document.createElement('aside');this.panel.className='background-picker';
     this.panel.innerHTML='<label>Background <select aria-label="Background"><option value="garden">Open sky</option><option value="mountain">Mountain</option><option value="cityscape">Cityscape</option></select></label><span role="status"></span>';
     host.append(this.panel);this.select=this.panel.querySelector('select')!;this.status=this.panel.querySelector('span')!;
-    this.atmosphere=new GardenAtmosphere(scene,sun);
+    this.atmosphere=new GardenAtmosphere(scene,sun);this.scene.add(this.mist);
     this.gardenLoading=this.load('garden-detailed');
     void this.gardenLoading.then(garden=>{
       if(this.dead)return;
@@ -81,7 +83,7 @@ export class Backgrounds {
       const model=await pending;
       if(this.dead||revision!==this.revision)return;
       if(this.current)this.scene.remove(this.current);
-      this.current=model;this.currentName=name;this.scene.add(model);
+      this.current=model;this.currentName=name;this.scene.add(model);this.mist.visible=name==='mountain';
       const theme=themes[name];
       this.scene.background=new THREE.Color(theme.sky);this.scene.fog=new THREE.FogExp2(theme.sky,theme.fog);this.sun.intensity=theme.sun;
       this.select.value=name;this.status.textContent='';
@@ -98,7 +100,7 @@ export class Backgrounds {
   /** Advance water animation without depending on the selected distant scenery.
    * @param seconds Animation time in seconds.
    */
-  update(seconds:number):void{this.atmosphere.update(seconds);}
+  update(seconds:number):void{this.atmosphere.update(seconds);this.mist.update(seconds);}
 
   /** Release a cached environment's geometries and materials.
    * @param model Environment hierarchy to release.
@@ -109,7 +111,7 @@ export class Backgrounds {
 
   /** Remove the selector, cancel loading, and free cached environments. */
   dispose():void{
-    this.dead=true;this.abort.abort();this.panel.remove();this.atmosphere.dispose();
+    this.dead=true;this.abort.abort();this.panel.remove();this.atmosphere.dispose();this.scene.remove(this.mist);this.mist.dispose();
     if(this.garden)this.scene.remove(this.garden);
     void this.gardenLoading.then(garden=>this.release(garden)).catch(()=>{});
     if(this.current)this.scene.remove(this.current);

@@ -41,6 +41,23 @@ def mountain_peak(x,y,radius,height,rock,snow):
     for face in mesh.polygons:face.material_index=1 if face.index>=count*2 else 0
 
 
+def building_block(name, center, dimensions, mat):
+    """Create a rectangular facade component without Blender operator overhead.
+
+    Parameters:
+        name: Component identifier.
+        center: XYZ center.
+        dimensions: Full XYZ dimensions.
+        mat: Surface material.
+    """
+    vertices=[tuple(center[j]+sign[j]*dimensions[j]/2 for j in range(3)) for sign in ((-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1))]
+    data=bpy.data.meshes.new(name)
+    data.from_pydata(vertices,[],[(0,3,2,1),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)])
+    obj=bpy.data.objects.new(name,data)
+    bpy.context.collection.objects.link(obj)
+    mesh_finish(obj,name,mat)
+
+
 def export_environment(name,sky):
     """Save editable and web assets and render a preview.
 
@@ -69,44 +86,42 @@ def export_environment(name,sky):
     bpy.ops.render.render(write_still=True)
 
 
+if '--city-only' not in sys.argv:
+    prepare()
+    rock=material('Blue alpine slate',(.2,.28,.32))
+    snow=material('Summit snow',(.83,.89,.91))
+    for i in range(15):
+        a=i*math.tau/15
+        distance=random.uniform(43,51)
+        mountain_peak(math.cos(a)*distance,math.sin(a)*distance,random.uniform(6,10),random.uniform(10,23),rock,snow)
+    export_environment('mountain',(.35,.46,.55))
 prepare()
-rock=material('Blue alpine slate',(.2,.28,.32))
-snow=material('Summit snow',(.83,.89,.91))
-for i in range(15):
-    a=i*math.tau/15
-    distance=random.uniform(43,51)
-    mountain_peak(math.cos(a)*distance,math.sin(a)*distance,random.uniform(6,10),random.uniform(10,23),rock,snow)
-export_environment('mountain',(.35,.46,.55))
-
-prepare()
-cityground=material('City streets',(.055,.07,.11))
-metals=material('Brushed rooftop metal',(.3,.4,.46),.3,.6)
-facades=[material(f'Skyline facade {i}',(.055+i*.018,.09+i*.017,.15+i*.018),.33,.35) for i in range(4)]
-window=material('Amber illuminated windows',(.9,.58,.21))
-shader=window.node_tree.nodes.get('Principled BSDF')
-shader.inputs['Emission Color' if 'Emission Color' in shader.inputs else 'Emission'].default_value=(1,.52,.13,1)
-shader.inputs['Emission Strength'].default_value=1.8
-cyan=material('Cyan crown light',(.07,.53,.66))
-shader=cyan.node_tree.nodes.get('Principled BSDF')
-shader.inputs['Emission Color' if 'Emission Color' in shader.inputs else 'Emission'].default_value=(.04,.65,.9,1)
-shader.inputs['Emission Strength'].default_value=2
-box('Distant city ground',(0,0,-6.2),(160,160,.5),cityground)
-for i in range(26):
-    a=i*math.tau/26
-    distance=random.uniform(39,54)
+cityground=material('City streets',(.13,.15,.16))
+facades=[material(f'Warm apartment plaster {i}',(.56+i*.04,.43+i*.035,.34+i*.03)) for i in range(4)]
+window=material('Apartment blue green glazing',(.11,.23,.25),.22,.25)
+trim=material('Cream balcony edges',(.76,.72,.6))
+rail=material('Balcony metal rails',(.24,.29,.28),.45,.35)
+building_block('Distant city ground',(0,0,-1.2),(160,160,.5),cityground)
+for i in range(22):
+    a=i*math.tau/22
+    distance=random.uniform(28,35)
     x,y=math.cos(a)*distance,math.sin(a)*distance
-    width=random.uniform(2.8,4.7)
-    depth=random.uniform(2.8,4.7)
-    height=random.uniform(10,27)
-    box('City tower',(x,y,-6+height/2),(width,depth,height),facades[i%4])
-    box('Illuminated skyscraper crown',(x,y,height-5.9),(width+.12,depth+.12,.14),cyan if i%3==0 else metals)
-    for z in range(1,int(height)):
-        for column in range(3):
-            if random.random()<.3:continue
-            dx=(column-1)*width*.26
-            dy=(column-1)*depth*.26
-            for sign in (-1,1):
-                box('Lit city window',(x+dx,y+sign*(depth/2+.015),z-5.6),(.4,.025,.48),window)
-                box('Lit city window',(x+sign*(width/2+.015),y+dy,z-5.6),(.025,.4,.48),window)
-    if i%5==0:beam('Skyline spire',(x,y,height-6),(x,y,height-2.5),.055,cyan)
-export_environment('cityscape',(.14,.19,.31))
+    width=random.uniform(4.2,6.2)
+    depth=random.uniform(4.2,5.8)
+    floors=random.randint(9,15)
+    height=floors*1.45
+    building_block('Residential city tower',(x,y,height/2-.8),(width,depth,height),facades[i%4])
+    building_block('Apartment rooftop cornice',(x,y,height-.72),(width+.3,depth+.3,.2),trim)
+    for floor in range(floors):
+        z=floor*1.45+.1
+        for sign in (-1,1):
+            for column in (-1,0,1):
+                building_block('Apartment window',(x+column*width*.28,y+sign*(depth/2+.02),z),(.74,.04,.95),window)
+                building_block('Apartment window',(x+sign*(width/2+.02),y+column*depth*.28,z),(.04,.74,.95),window)
+            building_block('Recessed balcony glazing',(x,y+sign*(depth/2+.04),z),(width*.34,.05,1.02),window)
+            building_block('Projecting balcony slab',(x,y+sign*(depth/2+.38),z-.58),(width*.43,.9,.12),trim)
+            beam('Balcony handrail',(x-width*.215,y+sign*(depth/2+.82),z-.06),(x+width*.215,y+sign*(depth/2+.82),z-.06),.027,rail)
+            for spindle in range(6):
+                px=x-width*.215+spindle*width*.43/5
+                beam('Balcony baluster',(px,y+sign*(depth/2+.82),z-.54),(px,y+sign*(depth/2+.82),z-.06),.018,rail)
+export_environment('cityscape',(.35,.43,.48))

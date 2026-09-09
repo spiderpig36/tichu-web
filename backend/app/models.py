@@ -19,6 +19,7 @@ class PlayerKind(str, Enum):
 
     HUMAN = "human"
     RANDOM = "random"
+    GREEDY = "greedy"
     MINIMAX = "minimax"
 
 
@@ -192,10 +193,16 @@ class GameStateResponse(BaseModel):
     current_play_cards: list[CardDTO]
     card_stack_count: int
     player_rankings: list[int]
-    phase: Literal["lobby", "push", "play", "ended"]
+    phase: Literal["lobby", "grand", "push", "play", "dragon", "round_end", "ended"]
     players: list[VisiblePlayerState]
     your_possible_actions: list[str]
     your_possible_plays: list[list[int]]
+    play_interpretations: list[dict] = Field(default_factory=list)
+    revision: int = 0
+    events: list[dict] = Field(default_factory=list)
+    dragon_winner: int | None = None
+    ready_players: list[int] = Field(default_factory=list)
+    last_round_scores: list[int] = Field(default_factory=list)
 
 
 class PushCardsRequest(BaseModel):
@@ -225,6 +232,9 @@ class PlayActionRequest(BaseModel):
         ValidationError: If schema constraints are not met.
     """
 
-    action: Literal["play", "pass", "tichu"]
+    action: Literal["play", "pass", "tichu", "grand_tichu", "decline_grand", "dragon", "next_round"]
     card_indices: list[int] = Field(default_factory=list)
     argument: int | None = None
+
+    revision: int | None = None
+    phoenix_value: float | None = None

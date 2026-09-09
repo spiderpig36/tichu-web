@@ -1,0 +1,248 @@
+"""Integration regressions for private multiplayer state and complete web rules."""
+
+import unittest
+from unittest.mock import patch
+from fastapi import HTTPException
+from tichu.card import Card, Color, DOG, DRAGON, MAH_JONG, PHOENIX
+from tichu.combination import Combination, CombinationType as Kind
+from app.game_manager import GameManager
+from app.models import CreateGameRequest, JoinGameRequest, PlayActionRequest, PlayerKind
+from app.rules import classify, legal_plays
+from tichu.players.greedy_player import GreedyPlayer
+
+
+class GameplayTests(unittest.TestCase):
+    """Exercise the public manager and the web-specific rule boundary."""
+
+    def setUp(self):
+        """Prepare an all-human lobby and four authenticated seats."""
+        self.manager = GameManager('http://localhost')
+        self.session, _ = self.manager.create_game(CreateGameRequest(player_kinds=['human'] * 4, seed=7))
+        for _ in range(3):
+            self.manager.join_game(JoinGameRequest(activation_code=self.session.activation_code))
+        self.game_id = self.session.game_id
+
+    def deal(self):
+        """Advance the fixture through Grand Tichu to fourteen-card hands."""
+        self.manager.start_game(self.game_id, 0)
+        for i in range(4):
+            self.manager.submit_play(self.game_id, i, PlayActionRequest(action='decline_grand'))
+
+    def setup_play(self, hands):
+        """Set small hands for an isolated rule scenario.
+
+        Parameters:
+            hands: Four sets of known cards.
+        """
+        self.session.phase = 'play'
+        for ps, hand in zip(self.session.game.state.player_states, hands):
+            ps.hand = hand
+
+    def play(self, seat, cards, argument=None):
+        """Submit card identities through the index-based HTTP boundary.
+
+        Parameters:
+            seat: Acting player.
+            cards: Cards selected.
+            argument: Optional wish or recipient.
+        """
+        hand = self.session.game.state.player_states[seat].get_sorted_hand()
+        self.manager.submit_play(self.game_id, seat, PlayActionRequest(action='play', card_indices=[hand.index(c) for c in cards], argument=argument))
+
+    def test_invitation_capacity_and_privacy(self):
+        """A fifth join is rejected and no other player's cards are exposed."""
+        with self.assertRaises(HTTPException):
+            self.manager.join_game(JoinGameRequest(activation_code=self.session.activation_code))
+        self.deal()
+        state = self.manager.get_state(self.game_id, 2)
+        self.assertEqual(len(state.players[2].hand), 14)
+        self.assertIsNone(state.players[0].hand)
+        self.assertIsNone(state.players[1].hand)
+        self.assertIsNone(state.players[3].hand)
+
+    def test_grand_tichu_reveals_only_eight(self):
+        """Grand Tichu is decided before the six remaining cards are exposed."""
+        self.manager.start_game(self.game_id, 0)
+        state = self.manager.get_state(self.game_id, 0)
+        self.assertEqual(len(state.players[0].hand), 8)
+        self.manager.submit_play(self.game_id, 0, PlayActionRequest(action='grand_tichu'))
+        self.assertEqual(len(self.session.game.state.player_states[0].hand), 8)
+        self.assertTrue(self.session.game.state.player_states[0].grand_tichu_called)
+
+    def test_ordered_simultaneous_exchange(self):
+        """Recipient order is preserved and submitted cards stay private until all commit."""
+        self.deal()
+        before = [ps.get_sorted_hand() for ps in self.session.game.state.player_states]
+        for i in range(3):
+            self.manager.submit_push(self.game_id, i, [5, 1, 3])
+        self.assertEqual(self.session.game.state.player_states[0].get_sorted_hand(), before[0])
+        with self.assertRaises(HTTPException):
+            self.manager.submit_push(self.game_id, 0, [0, 1, 2])
+        self.manager.submit_push(self.game_id, 3, [5, 1, 3])
+        for sender in range(4):
+            for offset, index in zip((-1, 2, 1), (5, 1, 3)):
+                self.assertIn(before[sender][index], self.session.game.state.player_states[(sender+offset)%4].hand)
+        self.assertEqual(self.session.phase, 'play')
+
+    def test_wish_in_straight_and_atomic_rejection(self):
+        """Mah Jong in a straight creates a wish without consuming an invalid attempt."""
+        cards = {MAH_JONG, *(Card(Color.JADE, i) for i in range(2, 6))}
+        self.setup_play([cards | {DRAGON}, {Card(Color.STAR, 8)}, {Card(Color.SWORDS, 9)}, {Card(Color.PAGODE, 7)}])
+        with self.assertRaises(HTTPException):
+            self.play(0, cards, 99)
+        self.assertEqual(len(self.session.game.state.player_states[0].hand), 6)
+        self.play(0, cards, 8)
+        self.assertEqual(self.session.game.state.current_wish, 8)
+
+    def test_dog_and_empty_lead(self):
+        """Dog transfers a clean lead to the partner; passing on it is illegal."""
+        self.setup_play([{DOG, DRAGON}, {Card(Color.STAR, 8)}, {Card(Color.SWORDS, 9)}, {Card(Color.PAGODE, 7)}])
+        with self.assertRaises(HTTPException):
+            self.manager.submit_play(self.game_id, 0, PlayActionRequest(action='pass'))
+        self.play(0, {DOG})
+        self.assertEqual(self.session.game.state.current_player_idx, 2)
+        self.assertIsNone(self.session.game.state.current_combination)
+
+    def test_dragon_choice_after_trick(self):
+        """Dragon recipient is chosen only after all opponents pass."""
+        self.setup_play([{DRAGON, Card(Color.JADE, 2)}, {Card(Color.STAR, 8)}, {Card(Color.SWORDS, 9)}, {Card(Color.PAGODE, 7)}])
+        self.play(0, {DRAGON})
+        self.assertEqual(self.session.phase, 'play')
+        for seat in (1, 2, 3):
+            self.manager.submit_play(self.game_id, seat, PlayActionRequest(action='pass'))
+        self.assertEqual(self.session.phase, 'dragon')
+        with self.assertRaises(HTTPException):
+            self.manager.submit_play(self.game_id, 0, PlayActionRequest(action='dragon', argument=2))
+        self.manager.submit_play(self.game_id, 0, PlayActionRequest(action='dragon', argument=1))
+        self.assertIn(DRAGON, self.session.game.state.player_states[1].card_stack)
+        self.assertEqual(self.session.game.state.current_player_idx, 0)
+
+    def test_bomb_interrupts_and_captures_dragon(self):
+        """An out-of-turn bomb beats the Dragon without giving the trick away."""
+        bomb = {Card(color, 2) for color in Color if color != Color.SPECIAL}
+        self.setup_play([{DRAGON, Card(Color.JADE, 8)}, {Card(Color.STAR, 8)}, bomb | {Card(Color.SWORDS, 9)}, {Card(Color.PAGODE, 7)}])
+        self.play(0, {DRAGON})
+        self.play(2, bomb)
+        for seat in (3, 0, 1):
+            self.manager.submit_play(self.game_id, seat, PlayActionRequest(action='pass'))
+        self.assertIn(DRAGON, self.session.game.state.player_states[2].card_stack)
+        self.assertEqual(self.session.phase, 'play')
+
+    def test_phoenix_half_step_and_no_dragon(self):
+        """Phoenix leads at 1.5, climbs by half a rank and cannot beat Dragon."""
+        self.assertEqual(classify((PHOENIX,))[0].value, 1.5)
+        self.assertEqual(classify((PHOENIX,), Combination(Kind.SINGLE, 9))[0].value, 9.5)
+        self.assertEqual(classify((PHOENIX,), Combination(Kind.SINGLE, 100)), [])
+
+    def test_phoenix_cannot_make_bomb_or_pair_with_mahjong(self):
+        """Phoenix substitutes ordinary ranks only and never creates a bomb."""
+        self.assertEqual(classify((PHOENIX, MAH_JONG)), [])
+        self.assertEqual(classify((PHOENIX, Card(Color.JADE, 2), Card(Color.STAR, 2), Card(Color.SWORDS, 2))), [])
+
+    def test_phoenix_straight_does_not_have_value_fifty(self):
+        """Phoenix straight interpretations stay within normal rank bounds."""
+        cards = (PHOENIX, *(Card(Color.JADE, i) for i in range(3, 8)))
+        values = {c.value for c in classify(cards)}
+        self.assertEqual(values, {7, 8})
+
+    def test_straight_bomb_length_precedes_rank(self):
+        """A longer straight bomb beats a shorter, higher straight bomb."""
+        hand = [Card(Color.JADE, i) for i in range(2, 8)]
+        options = legal_plays(hand, Combination(Kind.STRAIGHT_BOMB, 14, 5), None, False)
+        self.assertTrue(any(len(indices) == 6 for indices, _ in options))
+
+    def test_compulsory_wish_blocks_pass(self):
+        """A playable wished rank must be used on the player's normal turn."""
+        self.setup_play([{MAH_JONG, DRAGON}, {Card(Color.STAR, 8), Card(Color.STAR, 9)}, {Card(Color.SWORDS, 9)}, {Card(Color.PAGODE, 7)}])
+        self.play(0, {MAH_JONG}, 8)
+        with self.assertRaises(HTTPException):
+            self.play(1, {Card(Color.STAR, 9)})
+        with self.assertRaises(HTTPException):
+            self.manager.submit_play(self.game_id, 1, PlayActionRequest(action='pass'))
+        self.play(1, {Card(Color.STAR, 8)})
+        self.assertIsNone(self.session.game.state.current_wish)
+
+    def test_out_of_turn_bomb_need_not_fulfill_wish(self):
+        """Interrupting bombs may leave the existing wish outstanding."""
+        bomb = {Card(color, 2) for color in Color if color != Color.SPECIAL}
+        self.setup_play([{MAH_JONG, DRAGON}, {Card(Color.STAR, 8)}, bomb | {Card(Color.SWORDS, 9)}, {Card(Color.PAGODE, 7)}])
+        self.play(0, {MAH_JONG}, 9)
+        self.play(2, bomb)
+        self.assertEqual(self.session.game.state.current_wish, 9)
+
+    def test_stale_action_is_rejected(self):
+        """An outdated revision cannot consume a different hand selection."""
+        self.deal()
+        with self.assertRaises(HTTPException):
+            self.manager.submit_play(self.game_id, 0, PlayActionRequest(action='tichu', revision=0))
+
+    def test_tichu_can_be_called_before_own_turn(self):
+        """A player may call Tichu before playing any card, even out of turn."""
+        self.deal()
+        self.manager.submit_play(self.game_id, 3, PlayActionRequest(action='tichu'))
+        self.assertTrue(self.session.game.state.player_states[3].tichu_called)
+
+    def test_casual_bot_uses_engine_move_and_preserves_dragon_recipient(self):
+        """Forward the engine's exact play and retain its Dragon recipient decision."""
+        self.setup_play([{DRAGON, Card(Color.JADE, 2)}, {Card(Color.STAR, 8)}, {Card(Color.SWORDS, 9)}, {Card(Color.PAGODE, 7)}])
+        self.session.player_kinds[0] = PlayerKind.RANDOM
+        bot = self.session.game.players[0]
+        with patch.object(bot, 'get_card_play', return_value=({DRAGON}, 3)) as choose:
+            self.manager._advance_bot(self.session)
+            choose.assert_called_once_with(self.session.game.state)
+        self.assertEqual(self.session.bot_dragon_recipient, 3)
+        for seat in (1, 2, 3):
+            self.manager.submit_play(self.game_id, seat, PlayActionRequest(action='pass'))
+        self.session.next_bot_at = 0
+        self.manager._advance_bot(self.session)
+        self.assertIn(DRAGON, self.session.game.state.player_states[3].card_stack)
+
+    def test_casual_bot_uses_corrected_engine_wish_response(self):
+        """Exercise the real RandomPlayer method through the web adapter."""
+        self.setup_play([{Card(Color.JADE, 3)}, {Card(Color.STAR, 8)}, {Card(Color.SWORDS, 9)}, {Card(Color.PAGODE, 7)}])
+        state = self.session.game.state
+        state.current_combination = Combination(Kind.SINGLE, 2.5)
+        state.current_wish = 3
+        self.session.player_kinds[0] = PlayerKind.RANDOM
+        bot = self.session.game.players[0]
+        with patch.object(bot, 'get_card_play', wraps=bot.get_card_play) as choose:
+            self.manager._advance_bot(self.session)
+            choose.assert_called_once_with(state)
+        self.assertIsNone(state.current_wish)
+        self.assertFalse(state.player_states[0].hand)
+
+    def test_casual_bot_invalid_proposal_is_not_silently_replaced(self):
+        """Reject an invalid engine proposal rather than choosing a substitute move."""
+        self.setup_play([{Card(Color.JADE, 3)}, {Card(Color.STAR, 8)}, {Card(Color.SWORDS, 9)}, {Card(Color.PAGODE, 7)}])
+        self.session.player_kinds[0] = PlayerKind.RANDOM
+        with patch.object(self.session.game.players[0], 'get_card_play', return_value='pass'):
+            with self.assertRaises(HTTPException):
+                self.manager._advance_bot(self.session)
+        self.assertEqual(self.session.game.state.player_states[0].hand, {Card(Color.JADE, 3)})
+
+    def test_strategic_bot_calls_engine_greedy_player(self):
+        """Create the engine strategy and forward its actual selected move."""
+        session, _ = self.manager.create_game(CreateGameRequest(player_kinds=['human', 'greedy', 'random', 'random']))
+        self.assertIsInstance(session.game.players[1], GreedyPlayer)
+        session.phase = 'play'
+        state = session.game.state
+        state.current_player_idx = 1
+        pair = {Card(Color.JADE, 9), Card(Color.STAR, 9)}
+        for i, ps in enumerate(state.player_states):
+            ps.hand = {Card(Color.PAGODE, i + 2)}
+        state.player_states[1].hand = pair | {Card(Color.JADE, 2)}
+        bot = session.game.players[1]
+        with patch.object(bot, 'get_card_play', wraps=bot.get_card_play) as choose:
+            self.manager._advance_bot(session)
+            choose.assert_called_once_with(state)
+        self.assertEqual(state.player_states[1].hand, {Card(Color.JADE, 2)})
+        self.assertEqual(set(state.card_stack), pair)
+
+    def test_legacy_strategic_kind_uses_engine_greedy_player(self):
+        """Keep older clients compatible with the formerly named minimax seat kind."""
+        session, _ = self.manager.create_game(CreateGameRequest(player_kinds=['human', 'minimax', 'random', 'random']))
+        self.assertIsInstance(session.game.players[1], GreedyPlayer)
+
+
+if __name__ == '__main__':
+    unittest.main()

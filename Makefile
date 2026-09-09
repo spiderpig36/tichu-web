@@ -11,7 +11,7 @@ help:
 	@echo "  make install         - Install backend and frontend dependencies"
 	@echo "  make backend         - Run backend locally with uv"
 	@echo "  make frontend        - Run frontend locally with npm"
-	@echo "  make dev             - Run backend and frontend locally in parallel"
+	@echo "  make dev             - Start both services with live reload; Ctrl+C stops both"
 	@echo "  make docker-up       - Start docker compose stack"
 	@echo "  make docker-rebuild  - Rebuild and start docker compose stack"
 	@echo "  make docker-down     - Stop docker compose stack"
@@ -26,7 +26,7 @@ env:
 	fi
 
 install-backend: env
-	cd backend && uv sync
+	cd backend && uv sync --reinstall
 
 install-frontend: env
 	cd frontend && npm install
@@ -39,8 +39,8 @@ backend: env
 frontend: env
 	cd frontend && npm run dev
 
-dev: install
-	$(MAKE) -j2 backend frontend
+dev:
+	python3 scripts/dev.py
 
 docker-up: env
 	docker compose up

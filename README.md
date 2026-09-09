@@ -1,75 +1,126 @@
-# Tichu Web Application
+# Tichu · The Garden
 
-## Overview
+A playable four-seat Tichu game with a FastAPI rules server and a Three.js WebGL frontend. The table, cards, opponents' hidden hands and special-card effects are rendered in 3D. The garden and creature models are authored in Blender.
 
-This folder contains:
+## Play locally
 
-- A secured FastAPI backend that wraps the existing `tichu` game logic.
-- A staged frontend with welcome, create, join, lobby, and gameplay pages.
-- A WebGPU 3D game scene rendered with Three.js.
-- A docker compose setup to launch both services.
+The easiest way to start both services is to run this from `tichu-web/`:
 
-## Flow
-
-1. Welcome page: choose create or join.
-2. Create page: select player types and create a lobby.
-3. Join page: enter activation code.
-4. Lobby page: host can start when all human seats are filled.
-5. Game page: 3D scene and playable controls.
-
-## Security behavior
-
-- `POST /games` creates a lobby and returns host bearer token.
-- `POST /games/join` claims an open human seat with activation code and returns bearer token.
-- `POST /games/{game_id}/start` starts the game from lobby.
-- All game state/action endpoints require bearer auth.
-- Only the authenticated player's own hand is returned in full; other players only expose counts.
-- Browser requests are same-origin through `/api` proxy paths; backend does not allow open CORS.
-
-## Run with Docker Compose
-
-```bash
-cd tichu-web
-cp .env.example .env
-docker compose up --build
+```sh
+make dev
 ```
 
-Frontend: `http://localhost:5173`
+Open `http://localhost:5173`. Press **Ctrl+C** in that terminal to stop both services.
+The launcher installs missing dependencies on first use, creates `.env` with a random
+signing key if absent, and leaves existing configuration intact. It uses the sibling
+engine source directly, so no package reinstall is needed after engine edits.
+Frontend changes update automatically; backend and engine edits restart the backend.
+Because games are currently in memory, backend restarts clear active games.
+If a port is already occupied, the launcher reports it instead of starting a second server.
 
-Backend: `http://localhost:8000`
+For separate terminals, use the commands below.
 
-In Docker, frontend proxies `/api/*` to backend.
+Run the backend from `backend/`:
 
-## Run Backend Standalone With uv
-
-```bash
-cd tichu-web/backend
-cp ../.env.example ../.env
-./run_backend.sh
+```sh
+uv sync
+PYTHONPATH=../../tichu/src uv run --env-file ../.env uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-You can also use:
+The `.env` file must define a private `TICHU_JWT_SECRET`. The existing `.env.example` describes the configuration. Keep the signing key private and stable across restarts.
 
-```bash
-cd tichu-web/backend
-set -a
-source ../.env
-set +a
-uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
+Run the frontend from `frontend/`:
 
-## Run Frontend Standalone
-
-```bash
-cd tichu-web/frontend
-npm install
-set -a
-source ../.env
-set +a
+```sh
+npm ci
 npm run dev
 ```
 
-Frontend dev URL: `http://localhost:5173`
+Open `http://localhost:5173`. Create a table, choose friends or computer players, copy its invitation link and wait for every human seat to join. Only the host can start.
 
-In local development, Vite proxies `/api/*` to `http://localhost:8000`.
-You can change this via `VITE_PROXY_TARGET` in `.env`.
+For friends on the same network, open the **Network** address printed by Vite before creating/copying the invitation. A `localhost` link refers to each visitor's own computer and cannot reach your table from another device. Internet play requires hosting the frontend and Python backend at a reachable address; this implementation has not been publicly deployed.
+
+Each browser tab stores its own seat credentials in session storage. Reloading reconnects that tab. Separate tabs can claim separate seats for local testing. Exiting a table clears the local session, cards, animations and camera. It does not release or transfer the occupied seat on the server.
+
+## Controls and game flow
+
+- Choose Grand Tichu with only eight cards visible, then receive the remaining six.
+- Exchange three distinct cards by selecting them in this order: left opponent, partner, right opponent. The server waits for all four submissions before exchanging them.
+- Tap 3D cards to select them. **Play selected** becomes available only when the server considers that exact selection legal. Swipe upward to play, or press Enter.
+- Pass with the button or P. Passing is disallowed when leading an empty table or when the Mah Jong wish must be fulfilled.
+- Call Tichu before playing your first card, including before your ordinary turn.
+- Choose a rank or no wish when playing the Mah Jong, including inside a straight.
+- Choose the interpretation for an ambiguous Phoenix combination.
+- Choose an opponent to receive a Dragon trick only after that trick is won.
+- Bombs can interrupt another player's turn. Four-of-a-kind and straight bombs use their own strength ordering.
+- **Look around** enables orbit and zoom; **↺** or Escape restores the seated view.
+- **Keyboard hand** offers labeled selection buttons as an alternative to pointer picking.
+- The current combination, its rank, the player who played it, turn, wish and team scores are displayed above the table.
+
+Dragon, Phoenix, Dog and Mah Jong plays trigger their corresponding 3D creature effects; bombs trigger an expanding particle explosion. Public event IDs prevent polling from replaying the same effect repeatedly. Opponent hands remain face down and are not included in API responses.
+
+## Computer players
+
+The web app uses the engine’s lightweight strategies while MiniMax remains experimental:
+
+- **Casual** calls the engine’s `RandomPlayer.get_card_play()` directly. The adapter converts its chosen cards into hand indices and validates the same move; it does not select a replacement.
+- **Strategic** calls the engine’s `GreedyPlayer.get_card_play()`. It prefers the combination that sheds the most cards, breaking ties in favor of a lower value. This is a greedy heuristic, not MiniMax.
+
+New strategic seats use API kind `greedy`. The legacy API kind `minimax` also maps to the engine GreedyPlayer for compatibility. Existing player classes are reused for setup decisions. The web adapter validates returned moves. An invalid engine proposal is reported instead of silently replaced. Both strategies choose their moves in the engine; the web adapter handles timing, transport and validation. Bots wait briefly between turns to make their plays visible and allow human bomb interruptions.
+
+## Architecture and limits
+
+- `backend/app/game_manager.py`: authoritative lobby and round lifecycle; ordered exchanges; turn, wish, Dragon and scoring decisions; private snapshots; public animation events.
+- `backend/app/rules.py`: web-specific combination corrections, cached exhaustive hand combinations and Phoenix interpretation. Reuses `tichu` card, combination and state types.
+- `frontend/src/appController.ts`: invitations, polling, decisions, selection and UI.
+- `frontend/src/rendering/tableRenderer.ts`: persistent WebGL renderer, asset loading, picking, cards, camera and effects.
+- State updates use short HTTP polling intervals and server locking. Optional revision checks reject stale play submissions.
+- Sessions currently live in server memory. A backend restart loses active games. Use one backend worker until a shared persistent session store is added.
+- The original `tichu` project is a separate educational library. Only explicitly approved fixes have been made there; additional original-engine changes require approval.
+
+## Blender assets
+
+`assets/garden-detailed.blend` is the editable garden: pond, lotus flowers, arched bridge, golden tiled pavilion with painted brackets and lattice screens, wooden table, benches, white and lilac flowering shrubs, branching trees with individual leaves, a crimson maple, willows, lanterns and an open stone moon gate. A narrow curved flagstone walk connects the gate to the table terrace; a strip of bank separates the pond from that terrace. The supplied garden photographs guide the architecture and planting. The four creature `.blend` files are editable too. `frontend/public/models/` contains their ready-to-use GLB exports.
+
+Regenerate with a working Blender installation:
+
+```sh
+blender --background --python assets/build_garden.py
+blender --background --python assets/build_specials.py
+blender --background --python assets/export_web.py
+```
+
+The final step groups meshes by material and parent to reduce browser draw calls while preserving articulated parts. The scripts share geometry helpers in `assets/garden_geometry.py` and garden details in `assets/garden_details.py`. Each creature includes a looping `CreatureLoop` clip, played with a Three.js AnimationMixer. Their colors and silhouettes follow the special-card artwork: emerald dragon with yellow belly and white whiskers, multicolored phoenix, turquoise guardian dog with a white mane, and green Mah Jong bird with a red head.
+
+On this machine, Blender 5.2.1 crashed during Metal initialization. The assets were generated using an isolated official Blender 3.6.23 runtime with `--gpu-backend opengl`; the installed application was not changed. A render is saved as `assets/garden-detailed-preview.png`.
+
+The 56 scanned card faces and card back are local PNGs. Their original source and attribution are documented in `assets/CARD_ATTRIBUTION.md`. No explicit image reuse license was found at the source; the images are not claimed as original or freely licensed artwork.
+
+## Original garden music
+
+**♫ Music** starts *Moon Gate*, an original 80-second stereo composition. **♫ Mute** stops playback; the volume slider remembers its setting. Music starts only after a click, and continues across lobby/table UI updates. Web Audio loops the decoded buffer without adding a playback gap.
+
+The track uses synthesized plucked strings inspired by guzheng, pipa and guqin, with pentatonic melodies, pitch inflections, tremolo and light stereo ambience. It contains no sampled recordings or borrowed melodies. It is an interpretation of those timbres, not a recording of acoustic instruments.
+
+`frontend/public/audio/moon-gate.mp3` is ready to play. Regenerate using Python with NumPy and FFmpeg on PATH:
+
+```sh
+python assets/compose_music.py
+```
+
+## Verification
+
+From the project root:
+
+```sh
+PYTHONPATH=../tichu/src:backend backend/.venv/bin/python -m unittest discover -s backend/tests -v
+npm --prefix frontend run build
+```
+
+The web tests cover HTTP authorization, hand redaction, invitation capacity, eight-card Grand Tichu decisions, simultaneous recipient-ordered exchange, wishes, Dog, Dragon settlement, bomb interruption, Phoenix substitutions and stale actions. Three complete seeded rounds were additionally simulated and checked for point conservation. After connecting the real RandomPlayer, three further rounds completed using its actual get_card_play decisions.
+
+The sibling `tichu` engine and combination tests, including approved regression cases, pass: 228 tests. See `assets/ENGINE_NOTES.md` for the approval scope and remaining observations.
+
+## Special-card sounds
+
+Original synthesized cues accompany Dragon (growl), Phoenix (rising shimmer), Dog (double bark), and Mah Jong (chirps). Every special card in a played combination is detected, including a straight containing both Phoenix and Mah Jong. Existing event IDs prevent replay during polling, and joining a table skips historical cues. **Sounds on/off** controls effects independently of music and remembers the preference. Audio unlocks after an initial click or key press; leaving a table stops active cues. Regenerate the four local WAV files with `python3 assets/compose_card_sounds.py` (standard library only).

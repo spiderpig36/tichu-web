@@ -43,3 +43,9 @@ docker-compose.override.yml
 # IDE / Editor
 .vscode/
 .idea/
+
+*.blend[1-9]
+assets/garden.blend
+assets/garden-preview.png
+assets/moon-gate-preview.png
+assets/garden-path-preview.png

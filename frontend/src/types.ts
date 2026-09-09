@@ -8,7 +8,7 @@
  * Exceptions raised:
  *     None.
  */
-export type PlayerKind = "human" | "random" | "minimax";
+export type PlayerKind = "human" | "random" | "greedy" | "minimax";
 
 /**
  * Backend game phases.
@@ -20,7 +20,7 @@ export type PlayerKind = "human" | "random" | "minimax";
  * Exceptions raised:
  *     None.
  */
-export type Phase = "lobby" | "push" | "play" | "ended";
+export type Phase = "lobby" | "grand" | "push" | "play" | "dragon" | "round_end" | "ended";
 
 /**
  * Frontend views.
@@ -104,6 +104,12 @@ export interface GameState {
   players: VisiblePlayerState[];
   your_possible_actions: string[];
   your_possible_plays: number[][];
+  revision: number;
+  events: GameEvent[];
+  dragon_winner: number | null;
+  ready_players: number[];
+  last_round_scores: number[];
+  play_interpretations: { indices: number[]; value: number; label: string }[];
 }
 
 /**
@@ -157,3 +163,13 @@ export interface SessionData {
   gameId: string;
   playerIdx: number;
 }
+
+/** Public event for synchronized table animation. */
+export interface GameEvent {
+  id: number;
+  kind: string;
+  player_idx: number | null;
+  cards: CardDTO[];
+}
+/** Server decision names. */
+export type Action = "play" | "pass" | "tichu" | "grand_tichu" | "decline_grand" | "dragon" | "next_round";

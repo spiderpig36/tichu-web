@@ -77,7 +77,7 @@ export function renderCreateView(
         <div class="row">
           ${[0, 1, 2, 3]
             .map((idx) => {
-              return `<label>Seat ${idx}<select id="player-kind-${idx}"><option value="human">human</option><option value="random">random</option><option value="minimax">minimax</option></select></label>`;
+              return `<label>Seat ${idx}<select id="player-kind-${idx}"><option value="human">human</option><option value="random">random</option><option value="greedy">greedy</option></select></label>`;
             })
             .join("")}
         </div>

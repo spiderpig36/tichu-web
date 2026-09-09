@@ -1,4 +1,4 @@
-import { CreateGameResponse, GameState, JoinGameResponse, PlayerKind } from "./types";
+import { CreateGameResponse, GameState, JoinGameResponse, PlayerKind, Action } from "./types";
 
 const API_BASE_URL = "/api";
 
@@ -102,7 +102,7 @@ export class ApiClient {
   async submitPlay(
     gameId: string,
     token: string,
-    payload: { action: "play" | "pass" | "tichu"; card_indices: number[]; argument?: number | null }
+    payload: { action: Action; card_indices: number[]; argument?: number | null; revision?: number; phoenix_value?: number }
   ): Promise<void> {
     await this.post(`/games/${gameId}/actions/play`, payload, token);
   }

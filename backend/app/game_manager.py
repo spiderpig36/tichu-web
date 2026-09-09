@@ -1,101 +1,25 @@
-from __future__ import annotations
+"""Authoritative multiplayer lifecycle using the unchanged educational tichu model."""
 
 from dataclasses import dataclass, field
 import secrets
 from threading import RLock
+import time
 from uuid import uuid4
 
-from fastapi import HTTPException, status
-
-from tichu import HAND_SIZE, NUM_PLAYERS
-from tichu.card import Card
-from tichu.combination import Combination
-from tichu.players.human_player import HumanPlayer
-from tichu.players.minimax_player import MiniMaxPlayer
-from tichu.players.player import Player
+from fastapi import HTTPException
+from tichu.card import Card, DOG, DRAGON, MAH_JONG, PHOENIX, build_full_deck
 from tichu.players.random_player import RandomPlayer
+from tichu.players.greedy_player import GreedyPlayer
 from tichu.states.player_state import PlayerState
-from tichu.tichu import InvalidPlayError, Tichu
+from tichu.tichu import Tichu
 
-from app.models import (
-    CardDTO,
-    CreateGameRequest,
-    GameStateResponse,
-    JoinGameRequest,
-    PlayerKind,
-    PlayActionRequest,
-    VisiblePlayerState,
-)
-
-
-class ApiHumanPlayer(HumanPlayer):
-    """Non-interactive human player implementation for API-managed games.
-
-    Parameters:
-        name: Display name of the player.
-    Returns:
-        None.
-    Exceptions raised:
-        None.
-    """
-
-    def get_card_play(self, game_state):
-        """Disallow direct engine card input for API human players.
-
-        Parameters:
-            game_state: Current game state.
-        Returns:
-            None.
-        Exceptions raised:
-            RuntimeError: Always, because API receives moves through endpoints.
-        """
-
-        raise RuntimeError("API human players must play through HTTP endpoints.")
-
-    def get_grand_tichu_play(self, game_state):
-        """Decline grand tichu automatically for API human players.
-
-        Parameters:
-            game_state: Current game state.
-        Returns:
-            str: Always returns "pass".
-        Exceptions raised:
-            None.
-        """
-
-        return "pass"
-
-    def get_push_play(self, game_state):
-        """Disallow direct engine push input for API human players.
-
-        Parameters:
-            game_state: Current game state.
-        Returns:
-            None.
-        Exceptions raised:
-            RuntimeError: Always, because API receives pushes through endpoints.
-        """
-
-        raise RuntimeError("API human players must push through HTTP endpoints.")
+from app.models import CardDTO, CreateGameRequest, GameStateResponse, JoinGameRequest, PlayerKind, PlayActionRequest, VisiblePlayerState
+from app.rules import BOMBS, legal_plays
 
 
 @dataclass
 class GameSession:
-    """In-memory session object holding one active game state.
-
-    Parameters:
-        game_id: Unique game identifier.
-        game: Engine game instance.
-        player_kinds: Seat configuration.
-        phase: Current lifecycle phase.
-        host_player_idx: Host seat index.
-        activation_code: Lobby activation code.
-        claimed_human_seats: Claimed human seats.
-    Returns:
-        None.
-    Exceptions raised:
-        None.
-    """
+    """Hold a lobby, private hands, pending decisions and ordered public events."""
 
     game_id: str
     game: Tichu
@@ -104,550 +28,495 @@ class GameSession:
     host_player_idx: int = 0
     activation_code: str | None = None
     claimed_human_seats: set[int] = field(default_factory=set)
+    grand_decisions: set[int] = field(default_factory=set)
+    exchanges: dict[int, list[int]] = field(default_factory=dict)
+    remainder: list[Card] = field(default_factory=list)
+    dragon_winner: int | None = None
+    bot_dragon_recipient: int | None = None
+    revision: int = 0
+    events: list[dict] = field(default_factory=list)
+    next_bot_at: float = 0
+    last_round_scores: list[int] = field(default_factory=lambda: [0, 0])
 
 
 class GameManager:
-    """Thread-safe in-memory orchestration for API game sessions.
+    """Serialize game actions and expose only each authenticated player's hand."""
 
-    Parameters:
-        public_base_url: Public backend URL.
-    Returns:
-        None.
-    Exceptions raised:
-        None.
-    """
-
-    def __init__(self, public_base_url: str) -> None:
-        """Initialize a new game manager.
+    def __init__(self, public_base_url: str):
+        """Initialize session storage.
 
         Parameters:
-            public_base_url: Public backend URL.
-        Returns:
-            None.
-        Exceptions raised:
-            None.
+            public_base_url: Public API base URL.
         """
-
         self.public_base_url = public_base_url.rstrip("/")
         self.sessions: dict[str, GameSession] = {}
         self._lock = RLock()
 
     def create_game(self, request: CreateGameRequest) -> tuple[GameSession, int]:
-        """Create a new lobby and claim the first human seat for the creator.
+        """Create a lobby and reserve its host seat.
 
         Parameters:
-            request: Game creation request.
+            request: Four seat kinds and optional seed.
         Returns:
-            tuple[GameSession, int]: Session and host player index.
-        Exceptions raised:
-            HTTPException: If no human seat exists in the requested setup.
+            Session and host index.
+        Raises:
+            HTTPException: No human seat was configured.
         """
-
         with self._lock:
-            players = [self._build_player(kind, idx) for idx, kind in enumerate(request.player_kinds)]
-            human_seats = [idx for idx, kind in enumerate(request.player_kinds) if kind == PlayerKind.HUMAN]
-            if not human_seats:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="At least one human seat is required.",
-                )
-            host_player_idx = human_seats[0]
+            kinds = request.player_kinds
+            if PlayerKind.HUMAN not in kinds:
+                raise HTTPException(400, "At least one human seat is required.")
+            host = kinds.index(PlayerKind.HUMAN)
             game = Tichu(seed=request.seed)
-            game.new_game(players)
-            game_id = str(uuid4())
-            activation_code = secrets.token_urlsafe(8)
-            session = GameSession(
-                game_id=game_id,
-                game=game,
-                player_kinds=list(request.player_kinds),
-                phase="lobby",
-                host_player_idx=host_player_idx,
-                activation_code=activation_code,
-                claimed_human_seats={host_player_idx},
-            )
-            self.sessions[game_id] = session
-            return session, host_player_idx
+            game.new_game([GreedyPlayer(name=f"Player {i + 1}") if kind in (PlayerKind.GREEDY, PlayerKind.MINIMAX) else RandomPlayer(name=f"Player {i + 1}") for i, kind in enumerate(kinds)])
+            session = GameSession(str(uuid4()), game, kinds, host_player_idx=host, activation_code=secrets.token_urlsafe(12), claimed_human_seats={host})
+            self.sessions[session.game_id] = session
+            return session, host
 
     def join_game(self, request: JoinGameRequest) -> tuple[GameSession, int]:
-        """Join a lobby by activation code and claim an open human seat.
+        """Atomically claim a free human seat from an invitation.
 
         Parameters:
-            request: Join request containing activation code.
+            request: Invitation code.
         Returns:
-            tuple[GameSession, int]: Session and claimed player index.
-        Exceptions raised:
-            HTTPException: If code is invalid, lobby is unavailable, or no seats remain.
+            Session and assigned seat.
+        Raises:
+            HTTPException: Invitation is invalid, full or started.
         """
-
         with self._lock:
-            session = self._get_session_by_activation_code(request.activation_code)
-            if session.phase != "lobby":
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="Game has already started.",
-                )
-            open_seats = self._open_human_seats(session)
-            if not open_seats:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="No open human seats available.",
-                )
-            claimed_idx = open_seats[0]
-            session.claimed_human_seats.add(claimed_idx)
-            return session, claimed_idx
+            session = next((s for s in self.sessions.values() if secrets.compare_digest(s.activation_code or "", request.activation_code)), None)
+            if session is None:
+                raise HTTPException(404, "Invitation not found.")
+            seats = self._open_human_seats(session)
+            if session.phase != "lobby" or not seats:
+                raise HTTPException(409, "This table is full or has already started.")
+            session.claimed_human_seats.add(seats[0])
+            session.revision += 1
+            return session, seats[0]
 
-    def start_game(self, game_id: str, player_idx: int) -> None:
-        """Start gameplay from the lobby when all human seats are filled.
+    def _open_human_seats(self, session: GameSession) -> list[int]:
+        """Find unclaimed human seats.
+
+        Parameters:
+            session: Lobby.
+        Returns:
+            Available seat indices.
+        """
+        return [i for i, kind in enumerate(session.player_kinds) if kind == PlayerKind.HUMAN and i not in session.claimed_human_seats]
+
+    def _get_session(self, game_id: str, player_idx: int | None = None) -> GameSession:
+        """Look up and authorize a session.
 
         Parameters:
             game_id: Game identifier.
-            player_idx: Authenticated player seat.
+            player_idx: Optional authenticated seat.
         Returns:
-            None.
-        Exceptions raised:
-            HTTPException: If lobby preconditions are not met.
+            Authorized session.
+        Raises:
+            HTTPException: Game or claimed human seat does not exist.
         """
+        session = self.sessions.get(game_id)
+        if session is None:
+            raise HTTPException(404, "Game not found. The server may have restarted.")
+        if player_idx is not None and player_idx not in session.claimed_human_seats:
+            raise HTTPException(403, "This seat has not joined the table.")
+        return session
 
+    def start_game(self, game_id: str, player_idx: int):
+        """Start a fully seated lobby.
+
+        Parameters:
+            game_id: Lobby identifier.
+            player_idx: Authenticated host.
+        Raises:
+            HTTPException: Lobby cannot be started by this seat.
+        """
         with self._lock:
-            session = self._get_session(game_id)
-            self._assert_claimed_human_seat(session, player_idx)
-            if session.phase != "lobby":
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Game is not in lobby phase.",
-                )
-            if player_idx != session.host_player_idx:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Only the host can start the game.",
-                )
-            if self._open_human_seats(session):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="All human seats must be filled before starting.",
-                )
-            session.game.start_new_round()
-            session.phase = "push"
-            self._apply_bot_setup_and_turns(session)
+            session = self._get_session(game_id, player_idx)
+            if player_idx != session.host_player_idx or session.phase != "lobby" or self._open_human_seats(session):
+                raise HTTPException(409, "Only the host can start a fully seated lobby.")
+            self._new_round(session)
 
-    def get_state(self, game_id: str, player_idx: int) -> GameStateResponse:
-        """Build a redacted state view for an authenticated player.
+    def _new_round(self, session: GameSession):
+        """Deal eight cards and pause for Grand Tichu decisions.
 
         Parameters:
-            game_id: Game identifier.
-            player_idx: Authenticated player seat.
-        Returns:
-            GameStateResponse: Player-scoped state payload.
-        Exceptions raised:
-            HTTPException: If game or player is invalid.
+            session: Game beginning its next round.
         """
+        state = session.game.state
+        state.current_round += 1
+        state.player_states = [PlayerState() for _ in range(4)]
+        state.current_combination = None
+        state.current_wish = None
+        state.card_stack.clear()
+        state.player_rankings.clear()
+        state.play_log.clear()
+        session.grand_decisions.clear()
+        session.exchanges.clear()
+        session.dragon_winner = None
+        session.bot_dragon_recipient = None
+        deck = build_full_deck()
+        session.game.random.shuffle(deck)
+        for i, card in enumerate(deck[:32]):
+            state.player_states[i % 4].hand.add(card)
+        session.remainder = deck[32:]
+        session.phase = "grand"
+        for i, kind in enumerate(session.player_kinds):
+            if kind != PlayerKind.HUMAN:
+                session.grand_decisions.add(i)
+                state.player_states[i].grand_tichu_called = session.game.players[i].get_grand_tichu_play(state) == "grand_tichu"
+        self._event(session, "round", None)
 
-        with self._lock:
-            session = self._get_session(game_id)
-            self._assert_claimed_human_seat(session, player_idx)
-            game_state = session.game.state
-            players = [
-                self._serialize_player_state(idx, player_state, include_hand=idx == player_idx)
-                for idx, player_state in enumerate(game_state.player_states)
-            ]
-            current_play_player_idx, current_play_cards = self._get_current_play(game_state.play_log)
-            human_seats = [idx for idx, kind in enumerate(session.player_kinds) if kind == PlayerKind.HUMAN]
-            occupied_human_seats = sorted(session.claimed_human_seats)
-            open_human_seats = len(human_seats) - len(occupied_human_seats)
-            activation_code = session.activation_code if open_human_seats > 0 else None
-            return GameStateResponse(
-                game_id=game_id,
-                player_idx=player_idx,
-                host_player_idx=session.host_player_idx,
-                player_kinds=session.player_kinds,
-                human_seats=human_seats,
-                occupied_human_seats=occupied_human_seats,
-                open_human_seats=open_human_seats,
-                activation_code=activation_code,
-                can_start=(
-                    session.phase == "lobby"
-                    and player_idx == session.host_player_idx
-                    and open_human_seats == 0
-                ),
-                scores=list(game_state.scores),
-                current_round=game_state.current_round,
-                current_player_idx=game_state.current_player_idx,
-                winning_player_idx=game_state.winning_player_idx,
-                current_wish=game_state.current_wish,
-                current_combination=(
-                    str(game_state.current_combination)
-                    if game_state.current_combination is not None
-                    else None
-                ),
-                current_play_player_idx=current_play_player_idx,
-                current_play_cards=current_play_cards,
-                card_stack_count=len(game_state.card_stack),
-                player_rankings=list(game_state.player_rankings),
-                phase=session.phase,
-                players=players,
-                your_possible_actions=self._possible_actions(session, player_idx),
-                your_possible_plays=self._possible_plays(session, player_idx),
-            )
-
-    def _get_current_play(self, play_log) -> tuple[int | None, list[CardDTO]]:
-        """Extract the latest non-pass non-tichu play from the play log.
+    def _event(self, session: GameSession, kind: str, player: int | None, cards: list[Card] | None = None):
+        """Append a public animation event and schedule bot thinking time.
 
         Parameters:
-            play_log: Sequence of logged plays.
-        Returns:
-            tuple[int | None, list[CardDTO]]: Current play owner and serialized cards.
-        Exceptions raised:
-            None.
+            session: Active session.
+            kind: Event category.
+            player: Acting seat.
+            cards: Public cards only.
         """
+        session.revision += 1
+        session.events.append({"id": session.revision, "kind": kind, "player_idx": player, "cards": [self._serialize_card(c).model_dump() for c in cards or []]})
+        session.events = session.events[-80:]
+        session.next_bot_at = time.monotonic() + 1.2
 
-        for player_idx, play in reversed(play_log):
-            if play == "pass" or play == "tichu":
-                continue
-            cards, _ = play
-            ordered_cards = sorted(list(cards), key=lambda card: (card.value, card.color.value))
-            return player_idx, [self._serialize_card(card) for card in ordered_cards]
-        return None, []
-
-    def submit_push(self, game_id: str, player_idx: int, card_indices: list[int]) -> None:
-        """Submit push cards for one authenticated human player.
+    def _finish_grand(self, session: GameSession):
+        """Complete dealing once all four Grand Tichu decisions exist.
 
         Parameters:
-            game_id: Game identifier.
-            player_idx: Authenticated player seat.
-            card_indices: Exactly three hand indices to push.
-        Returns:
-            None.
-        Exceptions raised:
-            HTTPException: If request is invalid for game phase, seat, or indices.
+            session: Session in the Grand Tichu phase.
         """
-
-        with self._lock:
-            session = self._get_session(game_id)
-            self._assert_claimed_human_seat(session, player_idx)
-            if session.phase != "push":
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Push phase is complete.")
-            if len(set(card_indices)) != NUM_PLAYERS - 1:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Push requires exactly three distinct card indices.")
-            player_state = session.game.state.get_player_state(player_idx)
-            if not all(0 <= idx < len(player_state.hand) for idx in card_indices):
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Push card index is out of range.")
-            is_push_complete = session.game.push_cards(player_idx, set(card_indices))
-            if is_push_complete:
-                session.phase = "play"
-            self._apply_bot_setup_and_turns(session)
-
-    def submit_play(self, game_id: str, player_idx: int, request: PlayActionRequest) -> None:
-        """Submit a gameplay action for one authenticated human player.
-
-        Parameters:
-            game_id: Game identifier.
-            player_idx: Authenticated player seat.
-            request: Play action payload.
-        Returns:
-            None.
-        Exceptions raised:
-            HTTPException: If action is invalid for current state.
-        """
-
-        with self._lock:
-            session = self._get_session(game_id)
-            self._assert_claimed_human_seat(session, player_idx)
-            if session.phase != "play":
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Game is not in play phase.")
-            if session.game.state.current_player_idx != player_idx:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="It is not your turn.")
-            try:
-                if request.action == "pass":
-                    session.game.next_turn(player_idx, "pass")
-                elif request.action == "tichu":
-                    session.game.next_turn(player_idx, "tichu")
-                else:
-                    player_state = session.game.state.get_player_state(player_idx)
-                    if len(set(request.card_indices)) != len(request.card_indices):
-                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Play card indices must be distinct.")
-                    if not request.card_indices:
-                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Play requires one or more card indices.")
-                    if not all(0 <= idx < len(player_state.hand) for idx in request.card_indices):
-                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Play card index is out of range.")
-                    cards = {player_state.hand[idx] for idx in request.card_indices}
-                    session.game.next_turn(player_idx, (cards, request.argument))
-            except InvalidPlayError as exc:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-            self._apply_bot_setup_and_turns(session)
-
-    def _apply_bot_setup_and_turns(self, session: GameSession) -> None:
-        """Advance bots through push and turn execution until human input is required.
-
-        Parameters:
-            session: Active game session.
-        Returns:
-            None.
-        Exceptions raised:
-            RuntimeError: If bot repeatedly produces invalid moves.
-        """
-
-        if session.phase == "lobby":
+        if len(session.grand_decisions) != 4:
             return
-        if session.phase == "push":
-            for idx, kind in enumerate(session.player_kinds):
-                if kind != PlayerKind.HUMAN:
-                    player_state = session.game.state.get_player_state(idx)
-                    if len(player_state.push_selection) == 0:
-                        push_selection = session.game.players[idx].get_push_play(session.game.state)
-                        is_push_complete = session.game.push_cards(idx, push_selection)
-                        if is_push_complete:
-                            session.phase = "play"
-                            break
-            if session.phase == "push":
-                return
-        while session.phase == "play":
-            if session.game.end_of_round:
-                session.game.end_round_scoring()
-                if max(session.game.state.scores) >= session.game.goal_score:
-                    session.phase = "ended"
-                else:
-                    session.game.start_new_round()
-                    session.phase = "push"
-                    self._apply_bot_setup_and_turns(session)
-                return
-            current_idx = session.game.state.current_player_idx
-            current_kind = session.player_kinds[current_idx]
-            if current_kind == PlayerKind.HUMAN:
-                return
-            bot_player = session.game.players[current_idx]
-            invalid_attempts = 0
-            while True:
-                play = bot_player.get_card_play(session.game.state)
-                try:
-                    session.game.next_turn(current_idx, play)
-                    break
-                except InvalidPlayError:
-                    invalid_attempts += 1
-                    if invalid_attempts >= 3:
-                        raise RuntimeError("Bot could not produce a valid move.")
-                    session.game.next_turn(current_idx, "pass")
-                    break
+        for i, card in enumerate(session.remainder):
+            session.game.state.player_states[i % 4].hand.add(card)
+        session.remainder.clear()
+        session.phase = "push"
+        for i, kind in enumerate(session.player_kinds):
+            if kind != PlayerKind.HUMAN:
+                session.exchanges[i] = sorted(session.game.players[i].get_push_play(session.game.state))
+        self._event(session, "deal", None)
 
-    def _possible_actions(self, session: GameSession, player_idx: int) -> list[str]:
-        """Compute currently available high-level actions for a player.
+    def submit_push(self, game_id: str, player_idx: int, card_indices: list[int]):
+        """Reserve cards in left, partner, right order and exchange simultaneously.
 
         Parameters:
-            session: Active game session.
-            player_idx: Player seat index.
-        Returns:
-            list[str]: Available action identifiers.
-        Exceptions raised:
-            None.
+            game_id: Game identifier.
+            player_idx: Authenticated seat.
+            card_indices: Three distinct sorted-hand indices in recipient order.
+        Raises:
+            HTTPException: Phase, indices or duplicate submission is invalid.
         """
+        with self._lock:
+            session = self._get_session(game_id, player_idx)
+            if session.phase != "push" or player_idx in session.exchanges:
+                raise HTTPException(409, "Your exchange has already been submitted.")
+            hand = session.game.state.player_states[player_idx].get_sorted_hand()
+            if len(card_indices) != 3 or len(set(card_indices)) != 3 or any(i < 0 or i >= len(hand) for i in card_indices):
+                raise HTTPException(400, "Choose one distinct card for each other player.")
+            session.exchanges[player_idx] = card_indices
+            self._event(session, "exchange_ready", player_idx)
+            if len(session.exchanges) == 4:
+                outgoing = {i: [session.game.state.player_states[i].get_sorted_hand()[j] for j in choices] for i, choices in session.exchanges.items()}
+                for i, cards in outgoing.items():
+                    for card in cards:
+                        session.game.state.player_states[i].hand.remove(card)
+                for i, cards in outgoing.items():
+                    for offset, card in zip((-1, 2, 1), cards):
+                        session.game.state.player_states[(i + offset) % 4].hand.add(card)
+                state = session.game.state
+                state.current_player_idx = next(i for i, ps in enumerate(state.player_states) if MAH_JONG in ps.hand)
+                state.winning_player_idx = state.current_player_idx
+                session.phase = "play"
+                self._event(session, "exchange", None)
 
-        if session.phase == "lobby":
-            if player_idx == session.host_player_idx and not self._open_human_seats(session):
-                return ["start"]
+    def _options(self, session: GameSession, player_idx: int) -> list[tuple]:
+        """Resolve legal plays for ordinary turns and bomb interruptions.
+
+        Parameters:
+            session: Active game.
+            player_idx: Seat to evaluate.
+        Returns:
+            Legal index sets and resolved combinations.
+        """
+        if session.phase != "play":
             return []
-        if session.phase == "ended":
-            return []
+        state = session.game.state
+        return legal_plays(state.player_states[player_idx].get_sorted_hand(), state.current_combination, state.current_wish, player_idx == state.current_player_idx)
+
+    def _actions(self, session: GameSession, player_idx: int, options: list) -> list[str]:
+        """Describe legal decisions without revealing other hands.
+
+        Parameters:
+            session: Active session.
+            player_idx: Seat to inspect.
+            options: Already resolved legal plays.
+        Returns:
+            Action names.
+        """
+        state = session.game.state
+        ps = state.player_states[player_idx]
+        if session.phase == "grand":
+            return [] if player_idx in session.grand_decisions else ["grand_tichu", "decline_grand"]
         if session.phase == "push":
-            if session.player_kinds[player_idx] == PlayerKind.HUMAN:
-                return ["push"]
+            actions = [] if player_idx in session.exchanges else ["push"]
+        elif session.phase == "dragon":
+            return ["dragon"] if player_idx == session.dragon_winner else []
+        elif session.phase == "round_end":
+            return ["next_round"] if player_idx == session.host_player_idx else []
+        elif session.phase == "play":
+            actions = ["play"] if options else []
+            hand = ps.get_sorted_hand()
+            must_wish = state.current_wish and any(any(hand[i].value == state.current_wish for i in indices) for indices, _ in options)
+            if player_idx == state.current_player_idx and state.current_combination and not must_wish:
+                actions.append("pass")
+        else:
             return []
-        if session.game.state.current_player_idx != player_idx:
-            return []
-        actions = ["play", "pass"]
-        player_state = session.game.state.get_player_state(player_idx)
-        if len(player_state.hand) == HAND_SIZE and not player_state.tichu_called and not player_state.grand_tichu_called:
+        if len(ps.hand) == 14 and not ps.tichu_called and not ps.grand_tichu_called:
             actions.append("tichu")
         return actions
 
-    def _possible_plays(self, session: GameSession, player_idx: int) -> list[list[int]]:
-        """Compute playable card index sets for the authenticated player.
-
-        Parameters:
-            session: Active game session.
-            player_idx: Player seat index.
-        Returns:
-            list[list[int]]: Play options as index lists.
-        Exceptions raised:
-            None.
-        """
-
-        if session.phase != "play" or session.game.state.current_player_idx != player_idx:
-            return []
-        player_state = session.game.state.get_player_state(player_idx)
-        combos = Combination.possible_plays(
-            session.game.state.current_combination,
-            player_state.hand,
-            session.game.state.current_wish,
-        )
-        index_sets: list[list[int]] = []
-        for combo in combos:
-            card_to_indices = self._build_card_to_indices(player_state)
-            mapped = [card_to_indices[card].pop(0) for card in combo]
-            mapped.sort()
-            index_sets.append(mapped)
-        normalized = sorted(index_sets)
-        deduped: list[list[int]] = []
-        previous: list[int] | None = None
-        for option in normalized:
-            if option != previous:
-                deduped.append(option)
-            previous = option
-        return deduped
-
-    def _build_card_to_indices(self, player_state: PlayerState) -> dict[Card, list[int]]:
-        """Create a stable map from card objects to index positions in hand.
-
-        Parameters:
-            player_state: Player state whose hand should be indexed.
-        Returns:
-            dict[Card, list[int]]: Mapping from card object to index list.
-        Exceptions raised:
-            None.
-        """
-
-        mapping: dict[Card, list[int]] = {}
-        for idx, card in enumerate(player_state.hand):
-            mapping.setdefault(card, []).append(idx)
-        return mapping
-
-    def _serialize_player_state(
-        self,
-        player_idx: int,
-        player_state: PlayerState,
-        include_hand: bool,
-    ) -> VisiblePlayerState:
-        """Serialize a player state with optional hand redaction.
-
-        Parameters:
-            player_idx: Player seat index.
-            player_state: Player state object.
-            include_hand: Whether to include full hand card data.
-        Returns:
-            VisiblePlayerState: API representation.
-        Exceptions raised:
-            None.
-        """
-
-        hand = [self._serialize_card(card) for card in player_state.hand] if include_hand else None
-        return VisiblePlayerState(
-            player_idx=player_idx,
-            hand_count=len(player_state.hand),
-            card_stack_count=len(player_state.card_stack),
-            has_passed=player_state.has_passed,
-            tichu_called=player_state.tichu_called,
-            grand_tichu_called=player_state.grand_tichu_called,
-            hand=hand,
-        )
-
-    def _serialize_card(self, card: Card) -> CardDTO:
-        """Serialize one engine card object for API output.
-
-        Parameters:
-            card: Card object.
-        Returns:
-            CardDTO: Serializable card payload.
-        Exceptions raised:
-            None.
-        """
-
-        return CardDTO(color=card.color.name.lower(), value=card.value, label=str(card))
-
-    def _build_player(self, kind: PlayerKind, player_idx: int) -> Player:
-        """Instantiate a player implementation for a seat.
-
-        Parameters:
-            kind: Requested player kind.
-            player_idx: Seat index.
-        Returns:
-            Player: Player implementation instance.
-        Exceptions raised:
-            ValueError: If kind is unsupported.
-        """
-
-        if kind == PlayerKind.HUMAN:
-            return ApiHumanPlayer(name=f"Human {player_idx}")
-        if kind == PlayerKind.RANDOM:
-            return RandomPlayer(name=f"Random {player_idx}")
-        if kind == PlayerKind.MINIMAX:
-            return MiniMaxPlayer(name=f"MiniMax {player_idx}")
-        raise ValueError(f"Unsupported player kind: {kind}")
-
-    def _get_session(self, game_id: str) -> GameSession:
-        """Lookup a game session by identifier.
+    def submit_play(self, game_id: str, player_idx: int, request: PlayActionRequest):
+        """Validate an action completely before mutating authoritative state.
 
         Parameters:
             game_id: Game identifier.
-        Returns:
-            GameSession: Located session.
-        Exceptions raised:
-            HTTPException: If game is not found.
+            player_idx: Authenticated seat.
+            request: Action with optional rank or recipient.
+        Raises:
+            HTTPException: Action is stale or violates the rules.
         """
+        with self._lock:
+            session = self._get_session(game_id, player_idx)
+            if request.revision is not None and request.revision != session.revision:
+                raise HTTPException(409, "The table changed. Review your selection and try again.")
+            self._apply_action(session, player_idx, request)
 
-        session = self.sessions.get(game_id)
-        if session is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
-        return session
-
-    def _get_session_by_activation_code(self, activation_code: str) -> GameSession:
-        """Lookup a lobby session by activation code.
+    def _apply_action(self, session: GameSession, player_idx: int, request: PlayActionRequest):
+        """Apply an authorized human or bot decision.
 
         Parameters:
-            activation_code: Activation code.
-        Returns:
-            GameSession: Located session.
-        Exceptions raised:
-            HTTPException: If no session matches the activation code.
+            session: Game to update.
+            player_idx: Acting seat.
+            request: Validated request structure.
+        Raises:
+            HTTPException: Action or arguments violate the rules.
         """
+        state = session.game.state
+        ps = state.player_states[player_idx]
+        options = self._options(session, player_idx)
+        if request.action not in self._actions(session, player_idx, options):
+            raise HTTPException(400, "This action is not available now.")
+        action = request.action
+        if action in ("grand_tichu", "decline_grand"):
+            ps.grand_tichu_called = action == "grand_tichu"
+            session.grand_decisions.add(player_idx)
+            self._event(session, action, player_idx)
+            self._finish_grand(session)
+        elif action == "next_round":
+            self._new_round(session)
+        elif action == "tichu":
+            ps.tichu_called = True
+            self._event(session, "tichu", player_idx)
+        elif action == "dragon":
+            if request.argument not in ((player_idx + 1) % 4, (player_idx + 3) % 4):
+                raise HTTPException(400, "Give the Dragon trick to an opponent.")
+            self._collect(session, request.argument)
+        elif action == "pass":
+            ps.has_passed = True
+            self._event(session, "pass", player_idx)
+            if all(p.has_passed or not p.hand for i, p in enumerate(state.player_states) if i != state.winning_player_idx):
+                self._finish_trick(session)
+            else:
+                state.current_player_idx = self._next_active(session, player_idx)
+        else:
+            indices = tuple(sorted(request.card_indices))
+            matching = [combo for ids, combo in options if ids == indices]
+            if not matching or len(indices) != len(set(indices)):
+                raise HTTPException(400, "These cards cannot be played on the current trick.")
+            hand = ps.get_sorted_hand()
+            cards = [hand[i] for i in indices]
+            if MAH_JONG in cards and request.argument is not None and request.argument not in range(2, 15):
+                raise HTTPException(400, "Choose a wish from 2 to Ace, or no wish.")
+            if request.phoenix_value is not None:
+                matching = [combo for combo in matching if combo.value == request.phoenix_value]
+                if not matching:
+                    raise HTTPException(400, "That Phoenix interpretation is not legal.")
+            combo = matching[0]
+            for p in state.player_states:
+                p.has_passed = False
+            if state.current_wish and any(c.value == state.current_wish for c in cards):
+                state.current_wish = None
+            if MAH_JONG in cards:
+                state.current_wish = request.argument
+            for card in cards:
+                ps.hand.remove(card)
+            if not ps.hand:
+                state.player_rankings.append(player_idx)
+            state.current_combination = combo
+            state.winning_player_idx = player_idx
+            state.card_stack.extend(cards)
+            state.play_log.append((player_idx, (set(cards), request.argument)))
+            kind = "bomb" if combo.combination_type in BOMBS else next((name for card, name in ((DRAGON, "dragon"), (PHOENIX, "phoenix"), (DOG, "dog"), (MAH_JONG, "bird")) if card in cards), "play")
+            self._event(session, kind, player_idx, cards)
+            if session.game.end_of_round:
+                if len(state.player_rankings) == 2:
+                    self._score_round(session)
+                else:
+                    self._finish_trick(session)
+            elif DOG in cards:
+                state.card_stack.clear()
+                state.current_combination = None
+                partner = (player_idx + 2) % 4
+                state.current_player_idx = partner if state.player_states[partner].hand else self._next_active(session, partner)
+            else:
+                state.current_player_idx = self._next_active(session, player_idx)
 
-        for session in self.sessions.values():
-            if session.activation_code == activation_code:
-                return session
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Activation code is invalid.")
-
-    def _open_human_seats(self, session: GameSession) -> list[int]:
-        """Compute open human seat indices for a lobby session.
+    def _next_active(self, session: GameSession, after: int) -> int:
+        """Find the next player still holding cards.
 
         Parameters:
-            session: Game session.
+            session: Game state.
+            after: Seat before the candidate.
         Returns:
-            list[int]: Open human seat indices in ascending order.
-        Exceptions raised:
-            None.
+            Next active seat clockwise.
         """
+        return next((after + offset) % 4 for offset in range(1, 5) if session.game.state.player_states[(after + offset) % 4].hand)
 
-        return [
-            idx
-            for idx, kind in enumerate(session.player_kinds)
-            if kind == PlayerKind.HUMAN and idx not in session.claimed_human_seats
-        ]
-
-    def _assert_claimed_human_seat(self, session: GameSession, player_idx: int) -> None:
-        """Ensure authenticated identity belongs to a claimed human seat.
+    def _finish_trick(self, session: GameSession):
+        """Resolve a completed trick, pausing for a winning Dragon's recipient.
 
         Parameters:
-            session: Game session.
-            player_idx: Seat index.
-        Returns:
-            None.
-        Exceptions raised:
-            HTTPException: If seat is out of range, non-human, or not claimed.
+            session: Active game.
         """
+        state = session.game.state
+        if state.current_combination and state.current_combination.value == DRAGON.value and state.current_combination.combination_type.name == "SINGLE":
+            session.phase = "dragon"
+            session.dragon_winner = state.winning_player_idx
+            self._event(session, "dragon_choice", state.winning_player_idx)
+        else:
+            self._collect(session, state.winning_player_idx)
 
-        self._assert_valid_player_idx(player_idx)
-        if session.player_kinds[player_idx] != PlayerKind.HUMAN:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This seat is not configured as a human player.")
-        if player_idx not in session.claimed_human_seats:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This human seat has not joined the lobby.")
-
-    def _assert_valid_player_idx(self, player_idx: int) -> None:
-        """Validate seat index bounds.
+    def _collect(self, session: GameSession, recipient: int):
+        """Award the trick and restore the winner's lead.
 
         Parameters:
-            player_idx: Seat index to validate.
-        Returns:
-            None.
-        Exceptions raised:
-            HTTPException: If index is out of bounds.
+            session: Active game.
+            recipient: Seat collecting the points.
         """
+        state = session.game.state
+        state.player_states[recipient].card_stack.update(state.card_stack)
+        state.card_stack.clear()
+        state.current_combination = None
+        for p in state.player_states:
+            p.has_passed = False
+        winner = state.winning_player_idx
+        state.current_player_idx = winner if state.player_states[winner].hand else self._next_active(session, winner)
+        session.phase = "play"
+        session.dragon_winner = None
+        self._event(session, "collect", recipient)
+        if session.game.end_of_round:
+            self._score_round(session)
 
-        if not 0 <= player_idx < NUM_PLAYERS:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Player index is out of bounds.")
+    def _score_round(self, session: GameSession):
+        """Score calls, double wins and the last player's cards exactly once.
+
+        Parameters:
+            session: Completed round.
+        """
+        state = session.game.state
+        scores = [0, 0]
+        first = state.player_rankings[0]
+        for i, ps in enumerate(state.player_states):
+            stake = 200 if ps.grand_tichu_called else 100 if ps.tichu_called else 0
+            scores[i % 2] += stake if i == first else -stake
+        if len(state.player_rankings) == 2:
+            scores[first % 2] += 200
+        else:
+            last = next(i for i in range(4) if i not in state.player_rankings)
+            for i, ps in enumerate(state.player_states):
+                scores[first % 2 if i == last else i % 2] += Card.count_card_scores(ps.card_stack)
+            scores[(last + 1) % 2] += Card.count_card_scores(state.player_states[last].hand)
+        session.last_round_scores = scores
+        state.scores = [a + b for a, b in zip(state.scores, scores)]
+        session.phase = "ended" if max(state.scores) >= session.game.goal_score and state.scores[0] != state.scores[1] else "round_end"
+        self._event(session, "round_end", first)
+
+    def _advance_bot(self, session: GameSession):
+        """Advance at most one timed bot action so humans can see and interrupt plays.
+
+        Parameters:
+            session: Active game session.
+        """
+        if time.monotonic() < session.next_bot_at:
+            return
+        if session.phase == "dragon":
+            seat = session.dragon_winner
+            if session.player_kinds[seat] != PlayerKind.HUMAN:
+                self._apply_action(session, seat, PlayActionRequest(action="dragon", argument=session.bot_dragon_recipient if session.bot_dragon_recipient is not None else (seat + 1) % 4))
+            return
+        if session.phase != "play":
+            return
+        seat = session.game.state.current_player_idx
+        kind = session.player_kinds[seat]
+        if kind == PlayerKind.HUMAN:
+            return
+        hand = session.game.state.player_states[seat].get_sorted_hand()
+        play = session.game.players[seat].get_card_play(session.game.state)
+        if isinstance(play, str):
+            self._apply_action(session, seat, PlayActionRequest(action=play))
+            return
+        cards, argument = play
+        indices = [hand.index(card) for card in cards]
+        self._apply_action(session, seat, PlayActionRequest(action="play", card_indices=indices, argument=argument))
+        if DRAGON in cards:
+            session.bot_dragon_recipient = argument
+
+    def get_state(self, game_id: str, player_idx: int) -> GameStateResponse:
+        """Return a redacted snapshot and durable event cursor for one player.
+
+        Parameters:
+            game_id: Game identifier.
+            player_idx: Authenticated seat.
+        Returns:
+            Player-specific game snapshot.
+        Raises:
+            HTTPException: Game or seat does not exist.
+        """
+        with self._lock:
+            session = self._get_session(game_id, player_idx)
+            self._advance_bot(session)
+            state = session.game.state
+            options = self._options(session, player_idx)
+            open_seats = self._open_human_seats(session)
+            current = state.play_log[-1] if state.play_log and state.current_combination else None
+            return GameStateResponse(
+                game_id=game_id, player_idx=player_idx, host_player_idx=session.host_player_idx,
+                player_kinds=session.player_kinds, human_seats=[i for i, kind in enumerate(session.player_kinds) if kind == PlayerKind.HUMAN],
+                occupied_human_seats=sorted(session.claimed_human_seats), open_human_seats=len(open_seats),
+                activation_code=session.activation_code if open_seats and session.phase == "lobby" else None,
+                can_start=session.phase == "lobby" and player_idx == session.host_player_idx and not open_seats,
+                scores=state.scores, current_round=state.current_round, current_player_idx=state.current_player_idx,
+                winning_player_idx=state.winning_player_idx, current_wish=state.current_wish,
+                current_combination=str(state.current_combination) if state.current_combination else None,
+                current_play_player_idx=current[0] if current else None,
+                current_play_cards=[self._serialize_card(c) for c in sorted(current[1][0], key=lambda c: (c.value, c.color.value))] if current else [],
+                card_stack_count=len(state.card_stack), player_rankings=state.player_rankings, phase=session.phase,
+                players=[VisiblePlayerState(player_idx=i, hand_count=len(ps.hand), card_stack_count=len(ps.card_stack), has_passed=ps.has_passed, tichu_called=ps.tichu_called, grand_tichu_called=ps.grand_tichu_called, hand=[self._serialize_card(c) for c in ps.get_sorted_hand()] if i == player_idx else None) for i, ps in enumerate(state.player_states)],
+                your_possible_actions=self._actions(session, player_idx, options), your_possible_plays=list(dict.fromkeys(ids for ids, _ in options)),
+                play_interpretations=[{"indices": ids, "value": combo.value, "label": str(combo)} for ids, combo in options],
+                revision=session.revision, events=session.events, dragon_winner=session.dragon_winner,
+                ready_players=sorted(session.grand_decisions if session.phase == "grand" else session.exchanges), last_round_scores=session.last_round_scores,
+            )
+
+    @staticmethod
+    def _serialize_card(card: Card) -> CardDTO:
+        """Serialize a visible card.
+
+        Parameters:
+            card: Card exposed to this player.
+        Returns:
+            Card identity and readable label.
+        """
+        return CardDTO(color=card.color.name, value=card.value, label=str(card))

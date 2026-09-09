@@ -1,295 +1,315 @@
-import * as THREE from "three/webgpu";
+import * as THREE from 'three';
+import { cardSounds } from '../cardSounds';
+import { specialCards } from '../specialCards';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CardDTO, GameState, GameEvent } from '../types';
 
-import { GameState } from "../types";
-
-/**
- * Render a 3D table and current player hand using WebGPU.
- *
- * Parameters:
- *     None.
- * Returns:
- *     None.
- * Exceptions raised:
- *     None.
+/** Resolve a card's locally served scanned image.
+ * @param card Visible card identity.
+ * @returns Card image URL.
  */
+export function cardImage(card: CardDTO): string {
+  const special: Record<number, string> = {0:'dog',1:'mahjong',50:'phoenix',100:'dragon'};
+  const suits: Record<string,string> = {JADE:'jade',SWORDS:'sword',PAGODE:'pagoda',STAR:'star'};
+  return `/cards/${special[card.value] ?? `${suits[card.color]}-${card.value}`}.png`;
+}
+
+/** Persistent WebGL garden, pickable 3D hands and synchronized table animations. */
 export class TableRenderer {
-  private readonly container: HTMLElement;
-  private readonly scene: THREE.Scene;
-  private readonly camera: THREE.PerspectiveCamera;
-  private readonly renderer: THREE.WebGPURenderer;
-  private readonly cardGroup: THREE.Group;
-  private readonly raycaster: THREE.Raycaster;
-  private readonly pointer: THREE.Vector2;
-  private readonly cardMeshes: Map<number, THREE.Mesh> = new Map();
-  private selectedIndices: Set<number> = new Set();
-  private onCardToggle: ((index: number) => void) | null = null;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(48, 1, .05, 100);
+  private renderer: THREE.WebGLRenderer;
+  private controls: OrbitControls;
+  private hand = new THREE.Group();
+  private table = new THREE.Group();
+  private opponents = new THREE.Group();
+  private effects = new THREE.Group();
+  private raycaster = new THREE.Raycaster();
+  private textures = new Map<string, THREE.Texture>();
+  private materialCache = new Map<string, THREE.MeshStandardMaterial>();
+  private geometry = new THREE.BoxGeometry(.56,.88,.012);
+  private edge = new THREE.MeshStandardMaterial({color:0xe6dec5,roughness:.7});
+  private resizeObserver: ResizeObserver;
+  private select: (index:number)=>void;
+  private swipe: ()=>void;
+  private handKey = '';
+  private tableKey = '';
+  private eventCursor = -1;
+  private lastFrame = performance.now();
+  private down: {x:number;y:number;index:number|null}|null = null;
+  private look = false;
+  private active = false;
+  private dead = false;
+  private prototypes = new Map<string,{scene:THREE.Group;animations:THREE.AnimationClip[]}>();
+  private state: GameState|null = null;
+  private selected = new Set<number>();
 
-  /**
-   * Create the renderer and scene graph.
-   *
-   * Parameters:
-   *     container: Renderer host element.
-   * Returns:
-   *     None.
-   * Exceptions raised:
-   *     Error: If browser does not support WebGPU.
+  /** Mount the WebGL scene and load the authored Blender garden.
+   * @param container Canvas host.
+   * @param select Card selection callback.
+   * @param swipe Play gesture callback.
+   * @param report Asset load status callback.
+   * @throws Error If WebGL cannot be initialized.
    */
-  constructor(container: HTMLElement) {
-    if (!("gpu" in navigator)) {
-      throw new Error("WebGPU is not available in this browser.");
+  constructor(private container: HTMLElement, select:(index:number)=>void, swipe:()=>void, report:(message:string)=>void) {
+    this.select=select; this.swipe=swipe;
+    this.renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+    this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+    this.renderer.toneMapping=THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure=1.25;
+    this.renderer.shadowMap.enabled=true;
+    this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+    container.append(this.renderer.domElement);
+    this.scene.background=new THREE.Color('#172c34');
+    this.scene.fog=new THREE.FogExp2('#172c34',.019);
+    this.scene.add(new THREE.HemisphereLight(0xc3e5ee,0x345635,2.3));
+    const sun=new THREE.DirectionalLight(0xffd6a0,3.4);
+    sun.position.set(-7,14,6); sun.castShadow=true;
+    sun.shadow.mapSize.set(2048,2048);
+    Object.assign(sun.shadow.camera,{left:-14,right:14,top:14,bottom:-14,near:1,far:45});
+    sun.shadow.bias=-.001; this.scene.add(sun);
+    for(const [x,z] of [[-4,-4],[4,-4],[-4,4],[4,4]]) {
+      const lamp=new THREE.PointLight(0xffa34e,12,5,2); lamp.position.set(x,1.4,z);this.scene.add(lamp);
     }
-    this.container = container;
-    this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color("#0c1716");
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
-    this.camera.position.set(0, 3.4, 8.2);
-    this.camera.lookAt(0, 0, 0);
-    this.renderer = new THREE.WebGPURenderer({ antialias: true, alpha: false });
-    this.cardGroup = new THREE.Group();
-    this.raycaster = new THREE.Raycaster();
-    this.pointer = new THREE.Vector2();
-    this.scene.add(this.cardGroup);
-    this.createStaticScene();
-    this.container.appendChild(this.renderer.domElement);
-    this.renderer.domElement.addEventListener("pointerdown", (event) => this.handlePointerDown(event));
+    this.scene.add(this.camera,this.table,this.opponents,this.effects);
+    this.camera.add(this.hand);
+    this.controls=new OrbitControls(this.camera,this.renderer.domElement);
+    this.controls.enableDamping=true;this.controls.enablePan=false;this.controls.minDistance=4;this.controls.maxDistance=22;
+    this.controls.maxPolarAngle=Math.PI*.48;
+    this.resetCamera(false);
+    void this.loadGarden(report);
+    for(const kind of ['dragon','phoenix','dog','bird']) new GLTFLoader().load(`/models/${kind}.glb?v=3`,g=>this.prototypes.set(kind,{scene:g.scene,animations:g.animations}),undefined,()=>{});
+    this.renderer.domElement.addEventListener('pointerdown',this.pointerDown);
+    this.renderer.domElement.addEventListener('pointerup',this.pointerUp);
+    this.resizeObserver=new ResizeObserver(()=>this.resize());
+    this.resizeObserver.observe(container);
+    this.renderer.setAnimationLoop(this.animate);
     this.resize();
-    window.addEventListener("resize", () => this.resize());
-    this.renderScene();
   }
 
-  /**
-   * Construct table geometry and lights.
-   *
-   * Parameters:
-   *     None.
-   * Returns:
-   *     None.
-   * Exceptions raised:
-   *     None.
+  /** Load and retry the garden when assets are still being generated or the connection fails.
+   * @param report Loading status callback.
    */
-  private createStaticScene(): void {
-    const ambient = new THREE.AmbientLight(0xffffff, 0.7);
-    const key = new THREE.DirectionalLight(0xfff2de, 0.8);
-    key.position.set(5, 8, 6);
-    const fill = new THREE.DirectionalLight(0xf6f0e4, 0.5);
-    fill.position.set(-5, 4, -3);
-    const tableRadius = 3.1;
-    const table = new THREE.Mesh(
-      new THREE.CylinderGeometry(tableRadius, tableRadius, 0.3, 64),
-      new THREE.MeshStandardMaterial({ color: 0x6f4a2f, metalness: 0.1, roughness: 0.82 })
-    );
-    table.position.y = -0.35;
-    const legMaterial = new THREE.MeshStandardMaterial({ color: 0x5b3b24, metalness: 0.08, roughness: 0.86 });
-    const legOffset = 1.55;
-    const legY = -1.35;
-    const legs = [
-      new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 2.0, 24), legMaterial),
-      new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 2.0, 24), legMaterial),
-      new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 2.0, 24), legMaterial),
-      new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 2.0, 24), legMaterial)
-    ];
-    legs[0].position.set(legOffset, legY, legOffset);
-    legs[1].position.set(-legOffset, legY, legOffset);
-    legs[2].position.set(legOffset, legY, -legOffset);
-    legs[3].position.set(-legOffset, legY, -legOffset);
-    this.scene.add(ambient, key, fill, table, ...legs);
+  private async loadGarden(report:(message:string)=>void):Promise<void> {
+    for(let attempt=0;attempt<5&&!this.dead;attempt++) {
+      try {
+        const response=await fetch(`/models/garden-detailed.glb?v=3&attempt=${attempt}`,{cache:'no-store'});
+        if(!response.ok)throw new Error(`HTTP ${response.status}`);
+        const bytes=await response.arrayBuffer();
+        if(new DataView(bytes).getUint32(0,true)!==0x46546c67)throw new Error('The server returned a page instead of the garden model');
+        const gltf=await new GLTFLoader().parseAsync(bytes,'/models/');
+        if(this.dead)return;
+        gltf.scene.traverse(object=>{if(object instanceof THREE.Mesh){object.castShadow=true;object.receiveShadow=true;}});
+        this.scene.add(gltf.scene);report('');return;
+      }catch(error){
+        report(attempt<4?'Loading the garden… retrying connection.':`Garden could not load: ${error instanceof Error?error.message:'unknown error'}. Reload to retry.`);
+        if(attempt<4)await new Promise(resolve=>window.setTimeout(resolve,1500));
+      }
+    }
   }
 
-  /**
-   * Update dynamic objects from current game state.
-   *
-   * Parameters:
-   *     state: Current authenticated game state.
-   * Returns:
-   *     None.
-   * Exceptions raised:
-   *     None.
+  /** Clear the departed game's objects and restore the garden camera. */
+  resetSession():void {
+    cardSounds.stop();
+    this.hand.clear();this.table.clear();this.opponents.clear();
+    for(const effect of [...this.effects.children])this.removeEffect(effect);this.handKey='';this.tableKey='';this.eventCursor=-1;
+    this.state=null;this.selected.clear();this.active=false;this.down=null;
+    this.resetCamera(false);
+  }
+
+  /** Switch between scenic lobby and the player's table view.
+   * @param active Whether a game is active.
    */
-  update(
-    state: GameState,
-    selectedIndices: Set<number>,
-    onCardToggle: (index: number) => void
-  ): void {
-    this.cardGroup.clear();
-    this.cardMeshes.clear();
-    this.selectedIndices = new Set(selectedIndices);
-    this.onCardToggle = onCardToggle;
-    const ownPlayer = state.players.find((player) => player.player_idx === state.player_idx);
-    const hand = ownPlayer?.hand ?? [];
-    const cardHeight = 1.2;
-    const cardWidth = (cardHeight * 56) / 87;
-    const spacing = 0.66;
-    const rowY = -1.55;
-    const rowZ = 2.6;
-    hand.forEach((card, index) => {
-      const isSelected = this.selectedIndices.has(index);
-      const mesh = this.createCardMesh(card.value, cardWidth, cardHeight, isSelected);
-      const offset = index - (hand.length - 1) / 2;
-      mesh.position.set(offset * spacing, rowY + (isSelected ? 0.26 : 0), rowZ);
-      mesh.userData = { cardIndex: index };
-      this.cardMeshes.set(index, mesh);
-      this.cardGroup.add(mesh);
+  setActive(active:boolean):void {if(this.active!==active){this.active=active;this.resetCamera(active);}}
+
+  /** Toggle drag-to-look controls.
+   * @returns Whether free look is enabled.
+   */
+  toggleLook():boolean {this.look=!this.look;this.controls.enabled=this.look;this.hand.visible=!this.look;return this.look;}
+
+  /** Restore a comfortable view of the table or garden.
+   * @param playing Whether to use the seated camera.
+   */
+  resetCamera(playing=this.active):void {
+    this.look=false;this.controls.enabled=!playing;this.hand.visible=playing;
+    this.camera.position.set(...(playing?[0,4.5,6.6]:[11,9,14]) as [number,number,number]);
+    this.controls.target.set(0,playing?1.5:1,-(playing?0:2));this.controls.update();
+  }
+
+  /** Cache a face material for a card image.
+   * @param url Image URL.
+   * @returns Reusable face material.
+   */
+  private face(url:string):THREE.MeshStandardMaterial {
+    let mat=this.materialCache.get(url);
+    if(!mat){const texture=new THREE.TextureLoader().load(url);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=4;this.textures.set(url,texture);mat=new THREE.MeshStandardMaterial({map:texture,roughness:.8});this.materialCache.set(url,mat);}
+    return mat;
+  }
+
+  /** Create a solid card with scanned front and patterned reverse.
+   * @param card Optional visible face; omitted for a hidden hand.
+   * @returns Card mesh.
+   */
+  private card(card?:CardDTO):THREE.Mesh {
+    const front=this.face(card?cardImage(card):'/cards/back.png');
+    const mesh=new THREE.Mesh(this.geometry,[this.edge,this.edge,this.edge,this.edge,front,this.face('/cards/back.png')]);
+    mesh.castShadow=true;mesh.receiveShadow=true;return mesh;
+  }
+
+  /** Apply a snapshot without recreating the renderer or unchanged meshes.
+   * @param state Authenticated snapshot.
+   * @param selected Current hand indices.
+   */
+  update(state:GameState,selected:Set<number>):void {
+    this.state=state;this.selected=new Set(selected);
+    const cards=state.players[state.player_idx].hand??[];
+    const key=JSON.stringify(cards);
+    if(key!==this.handKey){this.handKey=key;this.hand.clear();cards.forEach((card,index)=>{const mesh=this.card(card);mesh.userData.index=index;this.hand.add(mesh);});}
+    this.layoutHand();
+    const tableKey=JSON.stringify(state.current_play_cards);
+    if(tableKey!==this.tableKey){
+      this.tableKey=tableKey;this.table.clear();
+      const from=(state.current_play_player_idx??state.player_idx)-state.player_idx;
+      state.current_play_cards.forEach((card,index)=>{
+        const mesh=this.card(card);mesh.rotation.x=-Math.PI/2;
+        const target=new THREE.Vector3((index-(state.current_play_cards.length-1)/2)*.42,1.68+index*.004,0);
+        const angle=from*Math.PI/2;mesh.position.set(Math.sin(angle)*3,2.2,Math.cos(angle)*3);
+        mesh.userData.target=target;this.table.add(mesh);
+      });
+    }
+    this.opponents.clear();
+    for(let offset=1;offset<4;offset++){
+      const count=state.players[(state.player_idx+offset)%4].hand_count;
+      const angle=offset*Math.PI/2;
+      for(let i=0;i<count;i++){
+        const mesh=this.card();
+        const row=Math.floor(i/7),columns=Math.min(7,count-row*7);
+        const spread=(i%7-(columns-1)/2)*.42;
+        const distance=(offset===2?1.8:2.65)-row*.65;
+        mesh.scale.setScalar(.67);
+        mesh.position.set(Math.sin(angle)*distance+Math.cos(angle)*spread,1.72,Math.cos(angle)*distance-Math.sin(angle)*spread);
+        mesh.rotation.set(-Math.PI/2,0,-angle);this.opponents.add(mesh);
+      }
+    }
+    if(this.eventCursor<0){this.eventCursor=state.revision;return;}
+    for(const event of state.events) if(event.id>this.eventCursor)this.effect(event);
+    this.eventCursor=state.revision;
+  }
+
+  /** Fan the player's 3D hand into the lower camera view. */
+  private layoutHand():void {
+    const count=this.hand.children.length;
+    const width=2*Math.tan(THREE.MathUtils.degToRad(this.camera.fov/2))*2.1*this.camera.aspect;
+    const scale=Math.min(.7,width/(Math.max(count-1,1)*.31+.7));
+    this.hand.children.forEach((mesh,index)=>{
+      const offset=index-(count-1)/2;const selected=this.selected.has(index);
+      mesh.scale.setScalar(scale);
+      mesh.position.set(offset*.30*scale,-.69+Math.abs(offset)*-.006+(selected?.14:0),-2.1+index*.001);
+      mesh.rotation.z=-offset*.023;
+      (mesh as THREE.Mesh).material = [this.edge,this.edge,this.edge,this.edge,this.face(cardImage(this.state!.players[this.state!.player_idx].hand![index])),this.face('/cards/back.png')];
     });
-    const tableCardHeight = 1.0;
-    const tableCardWidth = (tableCardHeight * 56) / 87;
-    const tableSpacing = 0.62;
-    state.current_play_cards.forEach((card, index) => {
-      const mesh = this.createCardMesh(card.value, tableCardWidth, tableCardHeight, false);
-      const offset = index - (state.current_play_cards.length - 1) / 2;
-      mesh.position.set(offset * tableSpacing, -0.02, 0.15);
-      this.cardGroup.add(mesh);
-    });
-    this.renderScene();
   }
 
-  /**
-   * Create one card mesh with generated card-face texture.
-   *
-   * Parameters:
-   *     label: Card label text.
-   *     color: Card color identifier.
-   * Returns:
-   *     THREE.Mesh: Card mesh.
-   * Exceptions raised:
-   *     None.
+  /** Pick a card using its actual projected mesh.
+   * @param event Pointer coordinates.
+   * @returns Selected card index or null.
    */
-  private createCardMesh(value: number, cardWidth: number, cardHeight: number, isSelected: boolean): THREE.Mesh {
-    const texture = this.createCardTexture(value, isSelected);
-    const material = new THREE.MeshStandardMaterial({
-      map: texture,
-      transparent: true,
-      alphaTest: 0.2,
-      metalness: 0.02,
-      roughness: 0.8
-    });
-    return new THREE.Mesh(new THREE.PlaneGeometry(cardWidth, cardHeight), material);
+  private hit(event:PointerEvent):number|null {
+    const r=this.renderer.domElement.getBoundingClientRect();
+    this.raycaster.setFromCamera(new THREE.Vector2((event.clientX-r.left)/r.width*2-1,-(event.clientY-r.top)/r.height*2+1),this.camera);
+    return this.raycaster.intersectObjects(this.hand.children)[0]?.object.userData.index??null;
   }
 
-  /**
-   * Create card-face texture canvas.
-   *
-   * Parameters:
-   *     label: Card label text.
-   *     color: Card color identifier.
-   * Returns:
-   *     THREE.CanvasTexture: Texture object.
-   * Exceptions raised:
-   *     None.
+  /** Begin a card gesture.
+   * @param event Pointer event.
    */
-  private createCardTexture(value: number, isSelected: boolean): THREE.CanvasTexture {
-    const canvas = document.createElement("canvas");
-    canvas.width = 360;
-    canvas.height = 512;
-    const ctx = canvas.getContext("2d");
-    if (ctx === null) {
-      return new THREE.CanvasTexture(canvas);
+  private pointerDown=(event:PointerEvent):void=>{if(this.look||!this.active)return;this.down={x:event.clientX,y:event.clientY,index:this.hit(event)};};
+
+  /** Select on tap or play an upward swipe.
+   * @param event Pointer event.
+   */
+  private pointerUp=(event:PointerEvent):void=>{
+    if(!this.down)return;const down=this.down;this.down=null;
+    if(down.y-event.clientY>55&&Math.abs(down.x-event.clientX)<150){if(down.index!==null&&!this.selected.has(down.index))this.select(down.index);this.swipe();}
+    else if(Math.hypot(down.x-event.clientX,down.y-event.clientY)<12&&down.index!==null)this.select(down.index);
+  };
+
+  /** Spawn a special creature or bomb burst above the table.
+   * @param event Newly received public event.
+   */
+  private effect(event:GameEvent):void {
+    for(const kind of specialCards(event)){cardSounds.play(kind);this.spawnCreature(kind);}
+    if(event.kind==='bomb')this.spawnCreature('bomb');
+  }
+
+  /** Show an individual creature or bomb, including plays containing multiple specials.
+   * @param kind Creature identity or bomb effect.
+   */
+  private spawnCreature(kind:string):void {
+    const group=new THREE.Group();group.userData={born:performance.now(),kind:kind};group.position.y=2.0;
+    const model=this.prototypes.get(kind);
+    if(model){
+      const clone=model.scene.clone(true);clone.scale.setScalar(.65);group.add(clone);
+      const mixer=new THREE.AnimationMixer(clone);
+      for(const clip of model.animations)mixer.clipAction(clip).play();
+      group.userData.mixer=mixer;group.userData.model=clone;
     }
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const radius = 32;
-    const width = canvas.width - 24;
-    const height = canvas.height - 24;
-    const x = 12;
-    const y = 12;
-    ctx.beginPath();
-    ctx.moveTo(x + radius, y);
-    ctx.lineTo(x + width - radius, y);
-    ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
-    ctx.lineTo(x + width, y + height - radius);
-    ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-    ctx.lineTo(x + radius, y + height);
-    ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
-    ctx.lineTo(x, y + radius);
-    ctx.quadraticCurveTo(x, y, x + radius, y);
-    ctx.closePath();
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-    ctx.strokeStyle = isSelected ? "#f0c400" : "#d7d7d7";
-    ctx.lineWidth = isSelected ? 8 : 4;
-    ctx.stroke();
-    ctx.fillStyle = "#111111";
-    ctx.font = "bold 110px Space Grotesk";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(String(value), canvas.width / 2, canvas.height / 2);
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.needsUpdate = true;
-    return texture;
+    const colors:Record<string,number>={dragon:0xffb94f,phoenix:0xff6534,dog:0x94dcca,bird:0xeee7a6,bomb:0xff8838};
+    const positions=new Float32Array(180*3);
+    for(let i=0;i<positions.length;i++)positions[i]=(Math.random()-.5)*2;
+    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(positions,3));
+    const particles=new THREE.Points(geo,new THREE.PointsMaterial({color:colors[kind],size:.06,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}));
+    group.add(particles);this.effects.add(group);
   }
 
-  /**
-   * Handle pointer selection on rendered card meshes.
-   *
-   * Parameters:
-   *     event: Pointer event from renderer canvas.
-   * Returns:
-   *     None.
-   * Exceptions raised:
-   *     None.
+  /** Release a finished effect without disposing shared creature meshes.
+   * @param effect Transient creature or particle group.
    */
-  private handlePointerDown(event: PointerEvent): void {
-    if (this.onCardToggle === null || this.cardMeshes.size === 0) {
-      return;
+  private removeEffect(effect:THREE.Object3D):void {
+    const mixer=effect.userData.mixer as THREE.AnimationMixer|undefined;
+    if(mixer){mixer.stopAllAction();mixer.uncacheRoot(effect.userData.model);}
+    effect.traverse(obj=>{if(obj instanceof THREE.Points){obj.geometry.dispose();(obj.material as THREE.Material).dispose();}});
+    this.effects.remove(effect);
+  }
+
+  /** Advance authored joint animations, creature paths and camera damping. */
+  private animate=():void=>{
+    const now=performance.now(),delta=Math.min((now-this.lastFrame)/1000,.1);this.lastFrame=now;
+    this.controls.update();
+    for(const mesh of this.table.children){if(mesh.userData.target)mesh.position.lerp(mesh.userData.target,1-Math.exp(-8*delta));}
+    for(const effect of [...this.effects.children]){
+      const age=(now-effect.userData.born)/1000,kind=effect.userData.kind;
+      const duration=kind==='bomb'?3:5;
+      if(age>duration){this.removeEffect(effect);continue;}
+      const mixer=effect.userData.mixer as THREE.AnimationMixer|undefined;
+      mixer?.update(delta);
+      const envelope=Math.min(1,age/.3,(duration-age)/.6);
+      effect.scale.setScalar(Math.max(.001,envelope));
+      if(kind==='dragon'){
+        effect.position.set(Math.sin(age*1.3)*.9,2.3+Math.sin(age*2)*.22,Math.cos(age*1.3)*.5);
+        effect.rotation.y=-age*.55;
+      }else if(kind==='dog'){
+        effect.position.set(Math.sin(age*1.4)*1.6,1.85+Math.abs(Math.sin(age*6))*.22,.35);
+        effect.rotation.y=Math.cos(age*1.4)>0?0:Math.PI;
+      }else if(kind==='phoenix'||kind==='bird'){
+        effect.position.set(Math.sin(age*1.8)*.6,2.15+Math.sin(Math.min(age/5,1)*Math.PI)*1.5,Math.cos(age)*.4);
+        effect.rotation.y=Math.sin(age*.8)*.65;
+      }
+      for(const obj of effect.children)if(obj instanceof THREE.Points){obj.scale.setScalar(kind==='bomb'?age*3:1+age*.5);(obj.material as THREE.PointsMaterial).opacity=Math.max(0,1-age/duration)*.65;}
     }
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    this.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-    const intersections = this.raycaster.intersectObjects(Array.from(this.cardMeshes.values()), false);
-    if (intersections.length === 0) {
-      return;
-    }
-    const hit = intersections[0].object as THREE.Mesh;
-    const cardIndex = hit.userData.cardIndex;
-    if (typeof cardIndex !== "number") {
-      return;
-    }
-    this.onCardToggle(cardIndex);
-  }
+    this.renderer.render(this.scene,this.camera);
+  };
 
-  /**
-   * Render the scene once.
-   *
-   * Parameters:
-   *     None.
-   * Returns:
-   *     None.
-   * Exceptions raised:
-   *     None.
-   */
-  private renderScene(): void {
-    this.renderer.render(this.scene, this.camera);
-  }
+  /** Resize projection and retain a readable hand on narrow screens. */
+  private resize():void {const w=this.container.clientWidth,h=this.container.clientHeight;this.camera.aspect=w/Math.max(h,1);this.camera.updateProjectionMatrix();this.renderer.setSize(w,h);if(this.state)this.layoutHand();}
 
-  /**
-   * Resize renderer to host container.
-   *
-   * Parameters:
-   *     None.
-   * Returns:
-   *     None.
-   * Exceptions raised:
-   *     None.
-   */
-  private resize(): void {
-    const width = this.container.clientWidth;
-    const height = this.container.clientHeight;
-    this.camera.aspect = Math.max(width / Math.max(height, 1), 0.5);
-    this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
-    this.renderScene();
-  }
-
-  /**
-   * Dispose renderer resources.
-   *
-   * Parameters:
-   *     None.
-   * Returns:
-   *     None.
-   * Exceptions raised:
-   *     None.
-   */
-  dispose(): void {
-    this.renderer.dispose();
+  /** Release WebGL resources and all registered listeners. */
+  dispose():void {
+    cardSounds.stop();this.dead=true;this.renderer.setAnimationLoop(null);for(const effect of [...this.effects.children])this.removeEffect(effect);this.resizeObserver.disconnect();this.controls.dispose();
+    this.renderer.domElement.removeEventListener('pointerdown',this.pointerDown);this.renderer.domElement.removeEventListener('pointerup',this.pointerUp);
+    this.scene.traverse((obj)=>{if(obj instanceof THREE.Mesh)obj.geometry.dispose();});
+    this.textures.forEach(t=>t.dispose());this.materialCache.forEach(m=>m.dispose());this.edge.dispose();this.renderer.dispose();this.renderer.domElement.remove();
   }
 }

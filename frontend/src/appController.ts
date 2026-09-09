@@ -17,6 +17,7 @@ export class AppController {
   private renderer:TableRenderer|null=null;
   private ui:HTMLElement;
   private notice:HTMLElement;
+  private noticeTimer:number|undefined;
   private busy=false;
   private polling=false;
   private modal:'wish'|'phoenix'|null=null;
@@ -42,8 +43,13 @@ export class AppController {
 
   /** Show a persistent error or brief informational message.
    * @param message Human-readable status.
+   * @param duration Milliseconds before dismissal; zero keeps the message visible.
    */
-  private message(message:string):void{this.notice.textContent=message;this.notice.hidden=!message;}
+  private message(message:string,duration=0):void{
+    window.clearTimeout(this.noticeTimer);this.noticeTimer=undefined;
+    this.notice.textContent=message;this.notice.hidden=!message;
+    if(message&&duration>0)this.noticeTimer=window.setTimeout(()=>this.message(''),duration);
+  }
 
   /** Fetch fresh state without overlapping requests or destroying the scene. */
   private async refresh():Promise<void>{
@@ -148,7 +154,7 @@ export class AppController {
     else if(action==='reset'){this.renderer?.resetCamera();}
     else if(action==='card')this.toggle(Number(button.dataset.value));
     else if(action==='clear'){this.selected.clear();if(this.state)this.renderer?.update(this.state,this.selected);this.render();}
-    else if(action==='copy'){void navigator.clipboard.writeText(this.shareLink()).then(()=>this.message('Invitation link copied.'),()=>this.message('Select and copy the invitation link above.'));}
+    else if(action==='copy'){void navigator.clipboard.writeText(this.shareLink()).then(()=>this.message('Invitation link copied.',2500),()=>this.message('Select and copy the invitation link above.'));}
     else if(action==='exit'){this.session=null;this.state=null;this.selected.clear();sessionStorage.removeItem('tichu_session');this.renderer?.resetSession();this.signature='';this.modal=null;this.message('');this.screen='home';this.render();}
   };
 

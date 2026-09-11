@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { grassTexture, applyGrass } from './grassGround';
 import { WaterfallSpray } from './waterfallSpray';
 
 /** Persistent visible sunlight and flowing water within the permanent garden. */
@@ -6,6 +7,7 @@ export class GardenAtmosphere {
   private sun=new THREE.Group();
   private time={value:0};
   private spray=new WaterfallSpray();
+  private grass=grassTexture();
 
   /** Place a visible sun above the far wall and align the scene's directional light.
    * @param scene Scene receiving the sun.
@@ -25,6 +27,7 @@ export class GardenAtmosphere {
    * @param garden Loaded garden hierarchy.
    */
   attachWater(garden:THREE.Group):void{
+    applyGrass(garden,this.grass);
     this.scene.add(this.spray);
     garden.traverse(obj=>{
       if(!(obj instanceof THREE.Mesh)||Array.isArray(obj.material))return;
@@ -92,7 +95,7 @@ export class GardenAtmosphere {
 
   /** Remove and free the visible sun and waterfall particles. */
   dispose():void{
-    this.scene.remove(this.sun,this.spray);this.spray.dispose();
+    this.scene.remove(this.sun,this.spray);this.spray.dispose();this.grass.dispose();
     this.sun.traverse(obj=>{if(obj instanceof THREE.Mesh){obj.geometry.dispose();obj.material.dispose();}});
   }
 }

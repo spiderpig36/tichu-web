@@ -6,6 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from garden_geometry import *
 from export_web import export_web
 from city_blocks import build_city
+from sandstone_mountains import build_sandstone_mountains
 
 
 def prepare():
@@ -35,33 +36,6 @@ def mountain_terrain():
     bpy.context.collection.objects.link(obj)
     mesh_finish(obj,obj.name,earth)
     for face in mesh.polygons: face.use_smooth=True
-
-
-def mountain_peak(x,y,radius,height,rock,snow):
-    """Construct an irregular layered rocky summit with a snow cap.
-
-    Parameters:
-        x: Summit ground X coordinate.
-        y: Summit ground Y coordinate.
-        radius: Footprint radius.
-        height: Peak height.
-        rock: Rock material.
-        snow: Snow material.
-    """
-    count=13
-    verts=[]
-    for size,z in ((1,-2),(.72,height*.3),(.4,height*.62),(.17,height*.85),(.015,height)):
-        for i in range(count):
-            a=i*math.tau/count
-            r=radius*size*random.uniform(.85,1.15)
-            verts.append((x+r*math.cos(a)+z*.07,y+r*math.sin(a),z+random.uniform(-.25,.25)))
-    faces=[(j*count+i,j*count+(i+1)%count,(j+1)*count+(i+1)%count,(j+1)*count+i) for j in range(4) for i in range(count)]
-    mesh=bpy.data.meshes.new('Craggy mountain')
-    mesh.from_pydata(verts,[],faces)
-    obj=bpy.data.objects.new('Snow capped mountain',mesh)
-    bpy.context.collection.objects.link(obj)
-    mesh.materials.append(rock);mesh.materials.append(snow)
-    for face in mesh.polygons:face.material_index=1 if face.index>=count*2 else 0
 
 
 def export_environment(name,sky):
@@ -95,13 +69,9 @@ def export_environment(name,sky):
 if '--city-only' not in sys.argv:
     prepare()
     mountain_terrain()
-    rock=material('Blue alpine slate',(.2,.28,.32))
-    snow=material('Summit snow',(.83,.89,.91))
-    for i in range(15):
-        a=i*math.tau/15
-        distance=random.uniform(43,51)
-        mountain_peak(math.cos(a)*distance,math.sin(a)*distance,random.uniform(6,10),random.uniform(10,23),rock,snow)
+    build_sandstone_mountains()
     export_environment('mountain',(.35,.46,.55))
-prepare()
-build_city()
-export_environment('cityscape',(.35,.43,.48))
+if '--mountain-only' not in sys.argv:
+    prepare()
+    build_city()
+    export_environment('cityscape',(.35,.43,.48))

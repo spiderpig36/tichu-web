@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from garden_geometry import *
 from export_web import export_web
+from city_blocks import build_city
 
 
 def prepare():
@@ -63,23 +64,6 @@ def mountain_peak(x,y,radius,height,rock,snow):
     for face in mesh.polygons:face.material_index=1 if face.index>=count*2 else 0
 
 
-def building_block(name, center, dimensions, mat):
-    """Create a rectangular facade component without Blender operator overhead.
-
-    Parameters:
-        name: Component identifier.
-        center: XYZ center.
-        dimensions: Full XYZ dimensions.
-        mat: Surface material.
-    """
-    vertices=[tuple(center[j]+sign[j]*dimensions[j]/2 for j in range(3)) for sign in ((-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1))]
-    data=bpy.data.meshes.new(name)
-    data.from_pydata(vertices,[],[(0,3,2,1),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)])
-    obj=bpy.data.objects.new(name,data)
-    bpy.context.collection.objects.link(obj)
-    mesh_finish(obj,name,mat)
-
-
 def export_environment(name,sky):
     """Save editable and web assets and render a preview.
 
@@ -119,32 +103,5 @@ if '--city-only' not in sys.argv:
         mountain_peak(math.cos(a)*distance,math.sin(a)*distance,random.uniform(6,10),random.uniform(10,23),rock,snow)
     export_environment('mountain',(.35,.46,.55))
 prepare()
-cityground=material('City streets',(.13,.15,.16))
-facades=[material(f'Warm apartment plaster {i}',(.56+i*.04,.43+i*.035,.34+i*.03)) for i in range(4)]
-window=material('Apartment blue green glazing',(.11,.23,.25),.22,.25)
-trim=material('Cream balcony edges',(.76,.72,.6))
-rail=material('Balcony metal rails',(.24,.29,.28),.45,.35)
-building_block('Distant city ground',(0,0,-1.2),(160,160,.5),cityground)
-for i in range(22):
-    a=i*math.tau/22
-    distance=random.uniform(28,35)
-    x,y=math.cos(a)*distance,math.sin(a)*distance
-    width=random.uniform(4.2,6.2)
-    depth=random.uniform(4.2,5.8)
-    floors=random.randint(9,15)
-    height=floors*1.45
-    building_block('Residential city tower',(x,y,height/2-.8),(width,depth,height),facades[i%4])
-    building_block('Apartment rooftop cornice',(x,y,height-.72),(width+.3,depth+.3,.2),trim)
-    for floor in range(floors):
-        z=floor*1.45+.1
-        for sign in (-1,1):
-            for column in (-1,0,1):
-                building_block('Apartment window',(x+column*width*.28,y+sign*(depth/2+.02),z),(.74,.04,.95),window)
-                building_block('Apartment window',(x+sign*(width/2+.02),y+column*depth*.28,z),(.04,.74,.95),window)
-            building_block('Recessed balcony glazing',(x,y+sign*(depth/2+.04),z),(width*.34,.05,1.02),window)
-            building_block('Projecting balcony slab',(x,y+sign*(depth/2+.38),z-.58),(width*.43,.9,.12),trim)
-            beam('Balcony handrail',(x-width*.215,y+sign*(depth/2+.82),z-.06),(x+width*.215,y+sign*(depth/2+.82),z-.06),.027,rail)
-            for spindle in range(6):
-                px=x-width*.215+spindle*width*.43/5
-                beam('Balcony baluster',(px,y+sign*(depth/2+.82),z-.54),(px,y+sign*(depth/2+.82),z-.06),.018,rail)
+build_city()
 export_environment('cityscape',(.35,.43,.48))

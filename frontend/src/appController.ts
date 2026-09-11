@@ -1,3 +1,5 @@
+import { SettingsMenu } from './settingsMenu';
+import { GardenMusic } from './gardenMusic';
 import { ApiClient } from './api';
 import { TableRenderer, cardImage } from './rendering/tableRenderer';
 import { Action, GameState, PlayerKind, SessionData } from './types';
@@ -31,10 +33,12 @@ export class AppController {
    */
   constructor(root:HTMLElement){
     root.innerHTML='<div id="scene"></div><div id="ui"></div><div id="notice" role="status" aria-live="polite"></div>';
+    const settings=new SettingsMenu(root);
+    new GardenMusic(settings.content);
     this.ui=root.querySelector('#ui')!;this.notice=root.querySelector('#notice')!;
     try{this.session=JSON.parse(sessionStorage.getItem('tichu_session')??'null');}catch{this.session=null;}
     if(this.invite&&!this.session)this.screen='join';
-    try{this.renderer=new TableRenderer(root.querySelector('#scene')!,i=>this.toggle(i),()=>void this.play(),m=>this.message(m));}catch{this.message('WebGL could not start. Enable hardware acceleration and reload.');}
+    try{this.renderer=new TableRenderer(root.querySelector('#scene')!,i=>this.toggle(i),()=>void this.play(),m=>this.message(m),settings.content);}catch{this.message('WebGL could not start. Enable hardware acceleration and reload.');}
     this.ui.addEventListener('click',this.click);
     this.ui.addEventListener('submit',this.submit);
     window.addEventListener('keydown',this.keydown);

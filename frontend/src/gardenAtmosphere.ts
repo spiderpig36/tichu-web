@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { WaterfallSpray } from './waterfallSpray';
 
 /** Persistent visible sunlight and flowing water within the permanent garden. */
 export class GardenAtmosphere {
   private sun=new THREE.Group();
   private time={value:0};
+  private spray=new WaterfallSpray();
 
   /** Place a visible sun above the far wall and align the scene's directional light.
    * @param scene Scene receiving the sun.
@@ -14,6 +16,8 @@ export class GardenAtmosphere {
     this.sun.add(new THREE.Mesh(new THREE.SphereGeometry(2.1,32,20),new THREE.MeshBasicMaterial({color:0xfff0b6,fog:false})));
     for(const [radius,opacity] of [[2.65,.1],[3.3,.045]])this.sun.add(new THREE.Mesh(new THREE.SphereGeometry(radius,24,16),new THREE.MeshBasicMaterial({color:0xffda83,transparent:true,opacity,depthWrite:false,blending:THREE.AdditiveBlending,fog:false})));
     light.position.copy(this.sun.position);light.shadow.camera.far=100;
+    this.sun.position.multiplyScalar(10);
+    this.sun.scale.setScalar(10);
     this.scene.add(this.sun);
   }
 
@@ -21,6 +25,7 @@ export class GardenAtmosphere {
    * @param garden Loaded garden hierarchy.
    */
   attachWater(garden:THREE.Group):void{
+    this.scene.add(this.spray);
     garden.traverse(obj=>{
       if(!(obj instanceof THREE.Mesh)||Array.isArray(obj.material))return;
       const name=obj.material.name;
@@ -83,11 +88,11 @@ export class GardenAtmosphere {
   /** Advance waterfall streaks and downstream ripples.
    * @param seconds Monotonic animation time in seconds.
    */
-  update(seconds:number):void{this.time.value=seconds;}
+  update(seconds:number):void{this.time.value=seconds;this.spray.update(seconds);}
 
-  /** Remove and free the visible sun. */
+  /** Remove and free the visible sun and waterfall particles. */
   dispose():void{
-    this.scene.remove(this.sun);
+    this.scene.remove(this.sun,this.spray);this.spray.dispose();
     this.sun.traverse(obj=>{if(obj instanceof THREE.Mesh){obj.geometry.dispose();obj.material.dispose();}});
   }
 }

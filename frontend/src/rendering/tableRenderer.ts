@@ -20,7 +20,7 @@ export function cardImage(card: CardDTO): string {
 export class TableRenderer {
   private scene = new THREE.Scene();
   private backgrounds:Backgrounds;
-  private camera = new THREE.PerspectiveCamera(48, 1, .05, 100);
+  private camera = new THREE.PerspectiveCamera(48, 1, .05, 1000);
   private renderer: THREE.WebGLRenderer;
   private controls: OrbitControls;
   private hand = new THREE.Group();
@@ -52,9 +52,10 @@ export class TableRenderer {
    * @param select Card selection callback.
    * @param swipe Play gesture callback.
    * @param report Asset load status callback.
+   * @param settingsHost Persistent settings panel receiving background controls.
    * @throws Error If WebGL cannot be initialized.
    */
-  constructor(private container: HTMLElement, select:(index:number)=>void, swipe:()=>void, report:(message:string)=>void) {
+  constructor(private container: HTMLElement, select:(index:number)=>void, swipe:()=>void, report:(message:string)=>void, settingsHost:HTMLElement) {
     this.select=select; this.swipe=swipe;
     this.renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
@@ -81,7 +82,7 @@ export class TableRenderer {
     this.controls.enableDamping=true;this.controls.enablePan=false;this.controls.minDistance=4;this.controls.maxDistance=22;
     this.controls.maxPolarAngle=Math.PI*.48;
     this.resetCamera(false);
-    this.backgrounds=new Backgrounds(this.scene,container.parentElement!,sun);
+    this.backgrounds=new Backgrounds(this.scene,settingsHost,sun);
     for(const kind of ['dragon','phoenix','dog','bird']) new GLTFLoader().load(`/models/${kind}.glb?v=3`,g=>this.prototypes.set(kind,{scene:g.scene,animations:g.animations}),undefined,()=>{});
     this.renderer.domElement.addEventListener('pointerdown',this.pointerDown);
     this.renderer.domElement.addEventListener('pointerup',this.pointerUp);

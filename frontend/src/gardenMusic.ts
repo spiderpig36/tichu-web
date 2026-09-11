@@ -12,7 +12,7 @@ export class GardenMusic {
   private level=.3;
 
   /** Mount music controls outside the frequently refreshed game interface.
-   * @param root Application element containing the scene and game UI.
+   * @param root Persistent settings container receiving audio controls.
    */
   constructor(root:HTMLElement){
     const panel=document.createElement('aside');

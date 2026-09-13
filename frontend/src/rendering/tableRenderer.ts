@@ -1,3 +1,4 @@
+import { WonCardStacks } from './wonCardStacks';
 import * as THREE from 'three';
 import { Backgrounds } from '../backgrounds';
 import { cardSounds } from '../cardSounds';
@@ -26,6 +27,7 @@ export class TableRenderer {
   private hand = new THREE.Group();
   private table = new THREE.Group();
   private opponents = new THREE.Group();
+  private wonCards:WonCardStacks;
   private effects = new THREE.Group();
   private raycaster = new THREE.Raycaster();
   private textures = new Map<string, THREE.Texture>();
@@ -76,7 +78,8 @@ export class TableRenderer {
     for(const [x,z] of [[-4,-4],[4,-4],[-4,4],[4,4]]) {
       const lamp=new THREE.PointLight(0xffa34e,12,5,2); lamp.position.set(x,1.4,z);this.scene.add(lamp);
     }
-    this.scene.add(this.camera,this.table,this.opponents,this.effects);
+    this.wonCards=new WonCardStacks(this.card());
+    this.scene.add(this.camera,this.table,this.opponents,this.wonCards,this.effects);
     this.camera.add(this.hand);
     this.controls=new OrbitControls(this.camera,this.renderer.domElement);
     this.controls.enableDamping=true;this.controls.enablePan=false;this.controls.minDistance=4;this.controls.maxDistance=22;
@@ -95,7 +98,7 @@ export class TableRenderer {
   /** Clear the departed game's objects and restore the garden camera. */
   resetSession():void {
     cardSounds.stop();
-    this.hand.clear();this.table.clear();this.opponents.clear();
+    this.hand.clear();this.table.clear();this.opponents.clear();this.wonCards.reset();
     for(const effect of [...this.effects.children])this.removeEffect(effect);this.handKey='';this.tableKey='';this.eventCursor=-1;
     this.state=null;this.selected.clear();this.active=false;this.down=null;
     this.resetCamera(false);
@@ -149,7 +152,7 @@ export class TableRenderer {
     const cards=state.players[state.player_idx].hand??[];
     const key=JSON.stringify(cards);
     if(key!==this.handKey){this.handKey=key;this.hand.clear();cards.forEach((card,index)=>{const mesh=this.card(card);mesh.userData.index=index;this.hand.add(mesh);});}
-    this.layoutHand();
+    this.layoutHand();this.wonCards.update(state);
     const tableKey=JSON.stringify(state.current_play_cards);
     if(tableKey!==this.tableKey){
       this.tableKey=tableKey;this.table.clear();
@@ -294,7 +297,7 @@ export class TableRenderer {
 
   /** Release WebGL resources and all registered listeners. */
   dispose():void {
-    this.backgrounds.dispose();cardSounds.stop();this.dead=true;this.renderer.setAnimationLoop(null);for(const effect of [...this.effects.children])this.removeEffect(effect);this.resizeObserver.disconnect();this.controls.dispose();
+    this.wonCards.dispose();this.backgrounds.dispose();cardSounds.stop();this.dead=true;this.renderer.setAnimationLoop(null);for(const effect of [...this.effects.children])this.removeEffect(effect);this.resizeObserver.disconnect();this.controls.dispose();
     this.renderer.domElement.removeEventListener('pointerdown',this.pointerDown);this.renderer.domElement.removeEventListener('pointerup',this.pointerUp);
     this.scene.traverse((obj)=>{if(obj instanceof THREE.Mesh)obj.geometry.dispose();});
     this.textures.forEach(t=>t.dispose());this.materialCache.forEach(m=>m.dispose());this.edge.dispose();this.renderer.dispose();this.renderer.domElement.remove();

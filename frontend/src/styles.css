@@ -42,7 +42,12 @@
 
 .table-status .exchange{position:relative;top:auto;left:auto;transform:none;margin:.75rem auto 0;pointer-events:auto;max-width:100%;max-height:max(9rem,calc(100dvh - 25rem));overflow:auto;text-shadow:none}
 
-.playbar.your-turn{background:linear-gradient(#715921c9,#715921fa 25%);border-top:2px solid var(--gold);box-shadow:0 -5px 24px #dabc7730}
+.playbar.your-turn{background:linear-gradient(#715921c9,#715921fa 25%);box-shadow:inset 0 2px var(--gold),0 -5px 24px #dabc7730}
 .playbar.your-turn .hand-info strong,.playbar.your-turn .hand-info span,.playbar.your-turn .hint{color:#fff4d5}
 
 .table-status:has(.exchange){z-index:2}
+
+.playbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);height:94px;min-height:94px}
+.playbar>.hint{text-align:right}
+.playbar .call.unavailable{visibility:hidden}
+@media(max-width:700px){.playbar{height:95px;min-height:95px;grid-template-columns:1fr;grid-template-rows:auto auto;gap:.25rem;padding:.35rem .7rem}.playbar .hand-info{display:flex;justify-content:space-between;align-items:center;gap:.5rem}.playbar .hand-info span{margin:0}.playbar>.button-row{justify-self:center}.playbar button{padding:.45rem .6rem}}

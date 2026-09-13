@@ -165,16 +165,21 @@ export class TableRenderer {
     for(let offset=1;offset<4;offset++){
       const count=state.players[(state.player_idx+offset)%4].hand_count;
       const angle=offset*Math.PI/2;
+      const fan=new THREE.Group();
+      const distance=offset===2?2.85:3.55;
+      fan.position.set(Math.sin(angle)*distance,2.35,Math.cos(angle)*distance);
+      fan.rotation.set(-.15,angle,0,'YXZ');
       for(let i=0;i<count;i++){
         const mesh=this.card();
-        const row=Math.floor(i/7),columns=Math.min(7,count-row*7);
-        const spread=(i%7-(columns-1)/2)*.42;
-        const distance=(offset===2?1.8:2.65)-row*.65;
-        mesh.scale.setScalar(.67);
-        mesh.position.set(Math.sin(angle)*distance+Math.cos(angle)*spread,1.72,Math.cos(angle)*distance-Math.sin(angle)*spread);
-        mesh.rotation.set(-Math.PI/2,0,-angle);this.opponents.add(mesh);
+        const spread=i-(count-1)/2;
+        mesh.scale.setScalar(.85);
+        mesh.position.set(spread*.16,-Math.abs(spread)*.012,i*.002);
+        mesh.rotation.z=-spread*.055;
+        fan.add(mesh);
       }
+      this.opponents.add(fan);
     }
+
     if(this.eventCursor<0){this.eventCursor=state.revision;return;}
     for(const event of state.events) if(event.id>this.eventCursor)this.effect(event);
     this.eventCursor=state.revision;

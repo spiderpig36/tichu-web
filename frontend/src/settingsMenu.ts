@@ -15,6 +15,17 @@ export class SettingsMenu {
     this.button=host.querySelector('button')!;
     this.panel=host.querySelector('section')!;
     this.content=host.querySelector('.settings-content')!;
+    const accessibility=document.createElement('label');
+    accessibility.className='keyboard-hand-setting';
+    accessibility.innerHTML='<input type="checkbox">Keyboard hand';
+    this.content.append(accessibility);
+    const keyboard=accessibility.querySelector('input')!;
+    try{keyboard.checked=localStorage.getItem('tichu_keyboard_hand')==='true';}catch{}
+    root.classList.toggle('keyboard-hand-enabled',keyboard.checked);
+    keyboard.addEventListener('change',()=>{
+      root.classList.toggle('keyboard-hand-enabled',keyboard.checked);
+      try{localStorage.setItem('tichu_keyboard_hand',String(keyboard.checked));}catch{}
+    });
     this.button.popoverTargetElement=this.panel;
     this.panel.addEventListener('toggle',()=>this.button.setAttribute('aria-expanded',String(this.panel.matches(':popover-open'))));
     this.panel.addEventListener('keydown',event=>{

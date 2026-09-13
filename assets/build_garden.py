@@ -8,6 +8,7 @@ from export_web import export_web
 from garden_details import tree, tiled_roof, pavilion_details, moon_gate, plaster
 from garden_landscaping import curved_path, flowering_shrub
 from garden_waterfall import waterfall
+from pond_bridge import pond_bridge
 
 box('Garden ground', (0,0,-.3), (45,45,.5), grass)
 box('Stone terrace', (0,0,-.01), (10,10,.18), stone, .1)
@@ -42,18 +43,7 @@ for i in range(18):
             a = j*math.tau/7
             petal=sphere('Lotus flower', (x+.09*math.cos(a),y+.09*math.sin(a),.22), (.08,.16,.06), pink)
             petal.rotation_euler.z = a
-for i in range(17):
-    x = -13.7+i*.45
-    z = .2+.65*math.sin(i/16*math.pi)
-    box('Arched bridge plank', (x,-2,z), (.44,1.65,.12), wood[3])
-    if i%4 == 0:
-        for y in (-2.85,-1.15):
-            beam('Bridge rail post', (x,y,z), (x,y,z+.8), .065, red)
-    if i:
-        oldx = x-.45
-        oldz = .2+.65*math.sin((i-1)/16*math.pi)
-        for y in (-2.85,-1.15):
-            beam('Bridge handrail', (oldx,y,oldz+.8), (x,y,z+.8), .06, red)
+pond_bridge(wood[3],red,stone)
 box('Palace platform', (1,9,.25), (7,5,.65), stone, .12)
 for i in range(3):
     box('Palace stair', (1,5.8+i*.38,.08+i*.11), (3,.42,.2), lightstone)

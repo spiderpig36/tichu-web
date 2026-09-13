@@ -42,4 +42,7 @@
 
 .table-status .exchange{position:relative;top:auto;left:auto;transform:none;margin:.75rem auto 0;pointer-events:auto;max-width:100%;max-height:max(9rem,calc(100dvh - 25rem));overflow:auto;text-shadow:none}
 
+.playbar.your-turn{background:linear-gradient(#715921c9,#715921fa 25%);border-top:2px solid var(--gold);box-shadow:0 -5px 24px #dabc7730}
+.playbar.your-turn .hand-info strong,.playbar.your-turn .hand-info span,.playbar.your-turn .hint{color:#fff4d5}
+
 .table-status:has(.exchange){z-index:2}

@@ -38,3 +38,4 @@
 .keyboard-hand-enabled .accessible-hand{display:block}
 .keyboard-hand-setting{order:3;display:flex;align-items:center;gap:.65rem;margin:0;border-top:1px solid var(--line);padding-top:1rem}
 .keyboard-hand-setting input{width:1.1rem;height:1.1rem;margin:0;accent-color:var(--gold)}
+.camera-tools{bottom:max(15rem,32vh)}

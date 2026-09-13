@@ -32,7 +32,7 @@ export class TableRenderer {
   private raycaster = new THREE.Raycaster();
   private textures = new Map<string, THREE.Texture>();
   private materialCache = new Map<string, THREE.MeshStandardMaterial>();
-  private geometry = new THREE.BoxGeometry(.56,.88,.012);
+  private geometry = new THREE.BoxGeometry(.56,.88,.004);
   private edge = new THREE.MeshStandardMaterial({color:0xe6dec5,roughness:.7});
   private resizeObserver: ResizeObserver;
   private select: (index:number)=>void;

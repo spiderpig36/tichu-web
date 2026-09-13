@@ -46,9 +46,9 @@ export class WonCardStacks extends THREE.Group {
         const x=this.scatter(seed)*.16;
         const z=this.scatter(seed+5)*.16;
         const yaw=this.scatter(seed+9)*.3;
-        transform.position.set(x,.012+index*.022,z);
+        transform.position.set(x,.002+index*.004,z);
         transform.rotation.set(-Math.PI/2,0,yaw);
-        transform.scale.set(1,1,1.5);
+        transform.scale.set(1,1,1);
         transform.updateMatrix();pile.setMatrixAt(index,transform.matrix);
       }
       pile.instanceMatrix.needsUpdate=true;

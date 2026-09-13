@@ -39,3 +39,7 @@
 .keyboard-hand-setting{order:3;display:flex;align-items:center;gap:.65rem;margin:0;border-top:1px solid var(--line);padding-top:1rem}
 .keyboard-hand-setting input{width:1.1rem;height:1.1rem;margin:0;accent-color:var(--gold)}
 .camera-tools{bottom:max(15rem,32vh)}
+
+.table-status .exchange{position:relative;top:auto;left:auto;transform:none;margin:.75rem auto 0;pointer-events:auto;max-width:100%;max-height:max(9rem,calc(100dvh - 25rem));overflow:auto;text-shadow:none}
+
+.table-status:has(.exchange){z-index:2}

@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 
 WORKDIR /workspace
-RUN pip install --no-cache-dir uv==0.8.22
+RUN pip install --no-cache-dir uv==0.9.28
 COPY tichu /workspace/tichu
 COPY tichu-web/backend/pyproject.toml tichu-web/backend/uv.lock /workspace/tichu-web/backend/
 COPY tichu-web/backend/app /workspace/tichu-web/backend/app

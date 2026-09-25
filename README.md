@@ -180,3 +180,11 @@ Run backend checks with `cd backend && uv sync --group dev && uv run pytest`.
 Storage tests use an isolated Redis-compatible fake by default. Set
 `TICHU_TEST_REDIS_URL=redis://127.0.0.1:6379/15` to additionally run against a real
 Redis instance; tests use unique key prefixes and remove only their own keys.
+
+## Kubernetes
+
+The [Kubernetes deployment guide](deploy/kubernetes/README.md) covers image
+builds, shared secrets, persistent Redis, optional HTTPS ingress and upgrades.
+Render the manifests without deploying with `make k8s-render`. After configuring
+images and creating the secret as documented, deploy with `kubectl apply -k
+deploy/kubernetes`.

@@ -53,3 +53,7 @@ docker-down:
 
 clean:
 	rm -rf backend/.venv frontend/node_modules frontend/dist
+
+.PHONY: k8s-render
+k8s-render:
+	kubectl kustomize deploy/kubernetes

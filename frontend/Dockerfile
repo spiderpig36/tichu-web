@@ -2,8 +2,8 @@ FROM node:22-alpine AS build
 
 WORKDIR /app
 
-COPY tichu-web/frontend/package.json /app/package.json
-RUN npm install
+COPY tichu-web/frontend/package.json tichu-web/frontend/package-lock.json /app/
+RUN npm ci
 
 COPY tichu-web/frontend /app
 ARG VITE_API_BASE_URL=/api

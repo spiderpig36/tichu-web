@@ -8,7 +8,11 @@ dependencies = [
   "uvicorn[standard]==0.35.0",
   "PyJWT==2.10.1",
   "tichu",
+  "redis>=5.2,<7",
 ]
 
 [tool.uv.sources]
 tichu = { path = "../../tichu" }
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.28", "fakeredis>=2.28,<3"]

@@ -5,8 +5,16 @@ import os
 
 from fastapi import Depends, FastAPI, HTTPException, status
 
-from app.auth import AuthenticatedPlayer, TokenService, get_token_service, require_authenticated_player
+from app.auth import (
+    AuthenticatedPlayer,
+    TokenService,
+    get_token_service,
+    require_authenticated_player,
+)
 from app.game_manager import GameManager
+from app.storage import configured_store
+from redis.exceptions import RedisError
+from fastapi.responses import JSONResponse
 from app.models import (
     CreateGameRequest,
     CreateGameResponse,
@@ -24,13 +32,13 @@ def get_game_manager() -> GameManager:
     Parameters:
         None.
     Returns:
-        GameManager: In-memory game manager.
+        GameManager: Manager using the configured session repository.
     Exceptions raised:
         None.
     """
 
     public_base_url = os.getenv("TICHU_PUBLIC_BASE_URL", "http://localhost:8000")
-    return GameManager(public_base_url=public_base_url)
+    return GameManager(public_base_url=public_base_url, store=configured_store())
 
 
 app = FastAPI(title="Tichu Web API", version="0.2.0")
@@ -70,7 +78,9 @@ def create_game(
     """
 
     session, host_player_idx = manager.create_game(request)
-    token = token_service.create_access_token(game_id=session.game_id, player_idx=host_player_idx)
+    token = token_service.create_access_token(
+        game_id=session.game_id, player_idx=host_player_idx
+    )
     open_human_seats = len(
         [
             idx
@@ -107,7 +117,9 @@ def join_game(
     """
 
     session, player_idx = manager.join_game(request)
-    token = token_service.create_access_token(game_id=session.game_id, player_idx=player_idx)
+    token = token_service.create_access_token(
+        game_id=session.game_id, player_idx=player_idx
+    )
     return JoinGameResponse(
         game_id=session.game_id,
         player_idx=player_idx,
@@ -135,7 +147,10 @@ def start_game(
     """
 
     if auth.game_id != game_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Token does not belong to this game.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Token does not belong to this game.",
+        )
     manager.start_game(game_id=game_id, player_idx=auth.player_idx)
     return {"status": "ok"}
 
@@ -159,7 +174,10 @@ def get_game_state(
     """
 
     if auth.game_id != game_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Token does not belong to this game.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Token does not belong to this game.",
+        )
     return manager.get_state(game_id=game_id, player_idx=auth.player_idx)
 
 
@@ -184,8 +202,13 @@ def push_cards(
     """
 
     if auth.game_id != game_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Token does not belong to this game.")
-    manager.submit_push(game_id=game_id, player_idx=auth.player_idx, card_indices=request.card_indices)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Token does not belong to this game.",
+        )
+    manager.submit_push(
+        game_id=game_id, player_idx=auth.player_idx, card_indices=request.card_indices
+    )
     return {"status": "ok"}
 
 
@@ -210,6 +233,39 @@ def play_action(
     """
 
     if auth.game_id != game_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Token does not belong to this game.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Token does not belong to this game.",
+        )
     manager.submit_play(game_id=game_id, player_idx=auth.player_idx, request=request)
     return {"status": "ok"}
+
+
+@app.exception_handler(RedisError)
+async def storage_unavailable(request, error):
+    """Return a retryable failure without exposing Redis credentials.
+
+    Parameters:
+        request: Failed HTTP request.
+        error: Redis connection or command failure.
+    Returns:
+        Service-unavailable JSON response.
+    """
+    return JSONResponse(
+        status_code=503, content={"detail": "Game storage unavailable. Please retry."}
+    )
+
+
+@app.get("/ready")
+def ready(manager: GameManager = Depends(get_game_manager)):
+    """Check that the configured storage is reachable.
+
+    Parameters:
+        manager: Configured game manager.
+    Returns:
+        Readiness status.
+    Raises:
+        RedisError: Redis is unavailable, translated to HTTP 503.
+    """
+    manager.store.ping()
+    return {"status": "ready"}

@@ -15,7 +15,7 @@ The launcher installs missing dependencies on first use, creates `.env` with a r
 signing key if absent, and leaves existing configuration intact. It uses the sibling
 engine source directly, so no package reinstall is needed after engine edits.
 Frontend changes update automatically; backend and engine edits restart the backend.
-Because games are currently in memory, backend restarts clear active games.
+By default games are in memory, so backend restarts clear active games. Enable Redis below to retain them.
 If a port is already occupied, the launcher reports it instead of starting a second server.
 
 For separate terminals, use the commands below.
@@ -75,7 +75,7 @@ New strategic seats use API kind `greedy`. The legacy API kind `minimax` also ma
 - `frontend/src/appController.ts`: invitations, polling, decisions, selection and UI.
 - `frontend/src/rendering/tableRenderer.ts`: persistent WebGL renderer, asset loading, picking, cards, camera and effects.
 - State updates use short HTTP polling intervals and server locking. Optional revision checks reject stale play submissions.
-- Sessions currently live in server memory. A backend restart loses active games. Use one backend worker until a shared persistent session store is added.
+- Sessions use configurable memory or Redis storage. Memory mode needs one worker; Redis supports shared state across backend workers and replicas.
 - The original `tichu` project is a separate educational library. Only explicitly approved fixes have been made there; additional original-engine changes require approval.
 
 ## Blender assets
@@ -134,3 +134,49 @@ The open front boundary is closed by a rock formation joining both side walls. A
 `assets/garden-detailed.blend` contains the permanent garden. `assets/mountain.blend` and `assets/cityscape.blend` contain distant scenery only. Regenerate the garden with `assets/build_garden.py` and the distant models with `assets/build_backgrounds.py`. `assets/garden_waterfall.py` defines the rocks and watercourse.
 
 Render previews of the combined garden and scenery with `blender --background --python assets/render_background_previews.py`.
+
+
+## Game storage
+
+`make dev` defaults to `TICHU_STORAGE=memory`. This needs no database and is
+intended for one backend process. To persist games locally:
+
+```sh
+docker compose up -d redis
+```
+
+Set `TICHU_STORAGE=redis` and `TICHU_REDIS_URL=redis://127.0.0.1:6379/0` in
+`.env`, then run `make dev`. `TICHU_REDIS_PREFIX` (default `tichu:`) isolates
+independent installations sharing a database. Switching storage does not migrate
+already running memory games. Unknown storage modes fail instead of silently
+falling back to memory.
+
+`make docker-rebuild` starts frontend, backend and Redis; Docker defaults to Redis
+independently of the local storage setting. Set `TICHU_DOCKER_STORAGE=memory` to
+opt out. Redis uses a named volume and append-only persistence with an every-second
+fsync. `docker compose down` keeps data; `docker compose down -v` deletes it.
+A hard host failure can lose approximately the last second of writes. Back up the
+Redis volume; this single Redis instance is not a high-availability deployment.
+The local Redis port is bound only to loopback. Use an authenticated `rediss://`
+endpoint when connecting across an untrusted network.
+
+The adapter stores versioned JSON for the entire session: engine state, hands,
+exchanges, pending wishes/Dragon choices, strategies, shuffle state, invitations,
+public events and bot deadlines. No Python pickle or arbitrary type imports are
+used. Games have no expiry yet. Engine schema changes may require a storage
+migration; keep compatible images during rolling updates. Existing sessions
+continue after backend restarts if the JWT signing secret remains unchanged;
+player tokens still expire after 12 hours and require their existing browser
+session. Persistence does not add account-based recovery or extend tokens.
+
+Every Redis mutation uses an optimistic transaction per game. Concurrent changes
+return HTTP 409 for the losing request; refresh before retrying the action. Polls
+load fresh state and can advance bots, so all backend replicas see the same game.
+Redis outages return HTTP 503, with no memory fallback. `/health` is liveness;
+`/ready` verifies storage connectivity. JWT secrets are runtime configuration,
+not embedded in the image.
+
+Run backend checks with `cd backend && uv sync --group dev && uv run pytest`.
+Storage tests use an isolated Redis-compatible fake by default. Set
+`TICHU_TEST_REDIS_URL=redis://127.0.0.1:6379/15` to additionally run against a real
+Redis instance; tests use unique key prefixes and remove only their own keys.

@@ -25,7 +25,7 @@ htmlcov/
 
 # uv
 .venv/
-uv.lock
+!backend/uv.lock
 
 # Node / Vite
 node_modules/

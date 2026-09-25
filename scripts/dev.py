@@ -55,7 +55,9 @@ def prepare() -> Path:
         )
         env_file.chmod(0o600)
     python = BACKEND / '.venv' / 'bin' / 'python'
-    if not python.exists():
+    if not python.exists() or subprocess.run(
+        [str(python), '-c', 'import redis'], capture_output=True
+    ).returncode:
         subprocess.run([require_command('uv'), 'sync'], cwd=BACKEND, check=True)
     if not (FRONTEND / 'node_modules' / 'vite' / 'bin' / 'vite.js').exists():
         subprocess.run([require_command('npm'), 'ci'], cwd=FRONTEND, check=True)

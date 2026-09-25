@@ -1,25 +1,51 @@
 services:
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis-data:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   backend:
     env_file:
       - ./.env
+    environment:
+      TICHU_STORAGE: ${TICHU_DOCKER_STORAGE:-redis}
+      TICHU_REDIS_URL: redis://redis:6379/0
     build:
       context: ..
       dockerfile: tichu-web/backend/Dockerfile
-      args:
-        TICHU_PUBLIC_BASE_URL: ${TICHU_PUBLIC_BASE_URL}
-        TICHU_JWT_SECRET: ${TICHU_JWT_SECRET}
+    depends_on:
+      redis:
+        condition: service_healthy
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "/workspace/tichu-web/backend/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
 
   frontend:
-    env_file:
-      - ./.env
     build:
       context: ..
       dockerfile: tichu-web/frontend/Dockerfile
       args:
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+        VITE_API_BASE_URL: /api
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "5173:80"
+    restart: unless-stopped
+
+volumes:
+  redis-data:

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 import secrets
 import copy
-from threading import RLock
+from app.storage import MemoryStore
 import time
 from uuid import uuid4
 
@@ -66,15 +66,16 @@ class GameSession:
 class GameManager:
     """Serialize game actions and expose only each authenticated player's hand."""
 
-    def __init__(self, public_base_url: str):
+    def __init__(self, public_base_url: str, store=None):
         """Initialize session storage.
 
         Parameters:
             public_base_url: Public API base URL.
+            store: Session repository; defaults to process-local memory.
         """
         self.public_base_url = public_base_url.rstrip("/")
-        self.sessions: dict[str, GameSession] = {}
-        self._lock = RLock()
+        self.store = store if store is not None else MemoryStore()
+        self.sessions = getattr(self.store, "sessions", {})
 
     def create_game(self, request: CreateGameRequest) -> tuple[GameSession, int]:
         """Create a lobby and reserve its host seat.
@@ -86,30 +87,29 @@ class GameManager:
         Raises:
             HTTPException: No human seat was configured.
         """
-        with self._lock:
-            kinds = request.player_kinds
-            if PlayerKind.HUMAN not in kinds:
-                raise HTTPException(400, "At least one human seat is required.")
-            host = kinds.index(PlayerKind.HUMAN)
-            game = Tichu(seed=request.seed)
-            game.new_game(
-                [
-                    GreedyPlayer(name=f"Player {i + 1}")
-                    if kind in (PlayerKind.GREEDY, PlayerKind.MINIMAX)
-                    else RandomPlayer(name=f"Player {i + 1}")
-                    for i, kind in enumerate(kinds)
-                ]
-            )
-            session = GameSession(
-                str(uuid4()),
-                game,
-                kinds,
-                host_player_idx=host,
-                activation_code=secrets.token_urlsafe(12),
-                claimed_human_seats={host},
-            )
-            self.sessions[session.game_id] = session
-            return session, host
+        kinds = request.player_kinds
+        if PlayerKind.HUMAN not in kinds:
+            raise HTTPException(400, "At least one human seat is required.")
+        host = kinds.index(PlayerKind.HUMAN)
+        game = Tichu(seed=request.seed)
+        game.new_game(
+            [
+                GreedyPlayer(name=f"Player {i + 1}")
+                if kind in (PlayerKind.GREEDY, PlayerKind.MINIMAX)
+                else RandomPlayer(name=f"Player {i + 1}")
+                for i, kind in enumerate(kinds)
+            ]
+        )
+        session = GameSession(
+            str(uuid4()),
+            game,
+            kinds,
+            host_player_idx=host,
+            activation_code=secrets.token_urlsafe(12),
+            claimed_human_seats={host},
+        )
+        self.store.create(session)
+        return session, host
 
     def join_game(self, request: JoinGameRequest) -> tuple[GameSession, int]:
         """Atomically claim a free human seat from an invitation.
@@ -121,17 +121,8 @@ class GameManager:
         Raises:
             HTTPException: Invitation is invalid, full or started.
         """
-        with self._lock:
-            session = next(
-                (
-                    s
-                    for s in self.sessions.values()
-                    if secrets.compare_digest(
-                        s.activation_code or "", request.activation_code
-                    )
-                ),
-                None,
-            )
+        game_id = self.store.find_invitation(request.activation_code)
+        with self.store.transaction(game_id or "") as session:
             if session is None:
                 raise HTTPException(404, "Invitation not found.")
             seats = self._open_human_seats(session)
@@ -155,18 +146,21 @@ class GameManager:
             if kind == PlayerKind.HUMAN and i not in session.claimed_human_seats
         ]
 
-    def _get_session(self, game_id: str, player_idx: int | None = None) -> GameSession:
+    def _get_session(
+        self, game_id: str, player_idx: int | None = None, session=None
+    ) -> GameSession:
         """Look up and authorize a session.
 
         Parameters:
             game_id: Game identifier.
             player_idx: Optional authenticated seat.
+            session: Session loaded by the repository transaction.
         Returns:
             Authorized session.
         Raises:
             HTTPException: Game or claimed human seat does not exist.
         """
-        session = self.sessions.get(game_id)
+        session = session if session is not None else self.sessions.get(game_id)
         if session is None:
             raise HTTPException(404, "Game not found. The server may have restarted.")
         if player_idx is not None and player_idx not in session.claimed_human_seats:
@@ -182,8 +176,8 @@ class GameManager:
         Raises:
             HTTPException: Lobby cannot be started by this seat.
         """
-        with self._lock:
-            session = self._get_session(game_id, player_idx)
+        with self.store.transaction(game_id) as session:
+            session = self._get_session(game_id, player_idx, session)
             if (
                 player_idx != session.host_player_idx
                 or session.phase != "lobby"
@@ -229,7 +223,7 @@ class GameManager:
             }
         )
         session.events = session.events[-80:]
-        session.next_bot_at = time.monotonic() + 1.2
+        session.next_bot_at = time.time() + 1.2
 
     def _setup_bots(self, session: GameSession):
         """Submit automatic setup decisions through the engine while humans are choosing.
@@ -263,8 +257,8 @@ class GameManager:
         Raises:
             HTTPException: The engine rejects the exchange.
         """
-        with self._lock:
-            session = self._get_session(game_id, player_idx)
+        with self.store.transaction(game_id) as session:
+            session = self._get_session(game_id, player_idx, session)
             try:
                 complete = session.game.push_cards(player_idx, card_indices)
             except InvalidPlayError as error:
@@ -318,8 +312,8 @@ class GameManager:
         Raises:
             HTTPException: Action is stale or violates the rules.
         """
-        with self._lock:
-            session = self._get_session(game_id, player_idx)
+        with self.store.transaction(game_id) as session:
+            session = self._get_session(game_id, player_idx, session)
             if request.revision is not None and request.revision != session.revision:
                 raise HTTPException(
                     409, "The table changed. Review your selection and try again."
@@ -438,7 +432,7 @@ class GameManager:
         Parameters:
             session: Active game session.
         """
-        if time.monotonic() < session.next_bot_at:
+        if time.time() < session.next_bot_at:
             return
         game = session.game
         state = game.state
@@ -489,8 +483,8 @@ class GameManager:
         Raises:
             HTTPException: Game or seat does not exist.
         """
-        with self._lock:
-            session = self._get_session(game_id, player_idx)
+        with self.store.transaction(game_id) as session:
+            session = self._get_session(game_id, player_idx, session)
             self._advance_bot(session)
             state = session.game.state
             options = self._options(session, player_idx)

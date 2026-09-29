@@ -1,5 +1,5 @@
 import { TichuAnnouncements } from '../tichuAnnouncements';
-import { birdStops, birdStop, birdPose } from './birdForaging';
+import { birdStops, birdStop, birdPose, birdDuration } from './birdForaging';
 import { WonCardStacks } from './wonCardStacks';
 import * as THREE from 'three';
 import { Backgrounds } from '../backgrounds';
@@ -272,21 +272,31 @@ export class TableRenderer {
       const mixer=new THREE.AnimationMixer(clone);
       for(const clip of model.animations)mixer.clipAction(clip).play();
       group.userData.mixer=mixer;group.userData.model=clone;
+      const materials=new Map<THREE.Material,THREE.Material>();
       clone.traverse(part=>{
+        if(part instanceof THREE.Mesh){
+          const originals:THREE.Material[]=Array.isArray(part.material)?part.material:[part.material];
+          const copies=originals.map(original=>{
+            let copy=materials.get(original);
+            if(!copy){copy=original.clone();copy.transparent=true;materials.set(original,copy);}
+            return copy;
+          });
+          part.material=Array.isArray(part.material)?copies:copies[0];
+        }
         if(part.name==='Bird_pecking_head'||part.name==='Bird pecking head'){
           group.userData.head=part;group.userData.headY=part.position.y;
         }
         if(part.name.startsWith('bird_foot_')){(group.userData.feet??=[]).push(part);}
         if(part.name==='Carried_stick'||part.name==='Carried stick')group.userData.stick=part;
       });
+      group.userData.materials=[...materials.values()];
     }
     if(kind==='bird'){
       const corn=new THREE.Group();
-      for(let i=0;i<birdStops.length*2;i++){
-        const stop=birdStop(Math.floor(i/2));
+      for(let i=0;i<birdStops.length;i++){
+        const stop=birdStop(i);
         const kernel=new THREE.Mesh(new THREE.SphereGeometry(.028,8,6),new THREE.MeshStandardMaterial({color:i%2?0xe9b33f:0xf6d779,roughness:.85}));
-        const offset=i%2===0?-.028:.028;
-        kernel.scale.set(1,.55,.7);kernel.position.set(stop.cornX+Math.cos(stop.heading)*offset,1.665,stop.cornZ-Math.sin(stop.heading)*offset);
+        kernel.scale.set(1,.55,.7);kernel.position.set(stop.cornX,1.665,stop.cornZ);
         corn.add(kernel);
       }
       this.effects.add(corn);group.userData.corn=corn;
@@ -308,6 +318,7 @@ export class TableRenderer {
     const mixer=effect.userData.mixer as THREE.AnimationMixer|undefined;
     if(mixer){mixer.stopAllAction();mixer.uncacheRoot(effect.userData.model);}
     effect.traverse(obj=>{if(obj instanceof THREE.Points){obj.geometry.dispose();(obj.material as THREE.Material).dispose();}});
+    for(const material of (effect.userData.materials??[]) as THREE.Material[])material.dispose();
     this.effects.remove(effect);
   }
 
@@ -319,12 +330,14 @@ export class TableRenderer {
     for(const effect of [...this.effects.children]){
       if(effect.userData.born===undefined)continue;
       const age=(now-effect.userData.born)/1000,kind=effect.userData.kind;
-      const duration=kind==='bomb'?3:kind==='dog'?7:kind==='bird'?8.6:7;
+      const duration=kind==='bomb'?3:kind==='dog'?7:kind==='bird'?birdDuration:7;
       if(age>duration){this.removeEffect(effect);continue;}
       const mixer=effect.userData.mixer as THREE.AnimationMixer|undefined;
       mixer?.update(delta);
-      const envelope=Math.min(1,age/.3,(duration-age)/.6);
+      const fade=THREE.MathUtils.clamp((duration-age)/.18,0,1);
+      const envelope=kind==='bomb'?Math.min(1,age/.3,(duration-age)/.6):Math.min(1,age/.3);
       effect.scale.setScalar(Math.max(.001,envelope));
+      for(const material of (effect.userData.materials??[]) as THREE.Material[]){material.opacity=fade;material.depthWrite=fade===1;}
       if(kind==='dragon'){
         effect.position.set(Math.sin(age*.7)*.2,2.05+Math.sin(age*1.2)*.1,0);
         effect.rotation.y=Math.sin(age*.5)*.22;
@@ -360,7 +373,7 @@ export class TableRenderer {
         effect.position.set(Math.sin(age*1.8)*.6,2.15+Math.sin(Math.min(age/7,1)*Math.PI)*1.5,Math.cos(age)*.4);
         effect.rotation.y=Math.sin(age*.8)*.65;
       }
-      for(const obj of effect.children)if(obj instanceof THREE.Points){obj.scale.setScalar(kind==='bomb'?age*3:1+age*.5);(obj.material as THREE.PointsMaterial).opacity=Math.max(0,1-age/duration)*.65;}
+      for(const obj of effect.children)if(obj instanceof THREE.Points){obj.scale.setScalar(kind==='bomb'?age*3:1+age*.5);(obj.material as THREE.PointsMaterial).opacity=Math.max(0,1-age/duration)*.65*(kind==='bomb'?1:fade);}
     }
     this.renderer.render(this.scene,this.camera);
     this.effectRenderer.render(this.effectScene,this.camera);

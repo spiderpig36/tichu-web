@@ -199,8 +199,9 @@ limbs and detailed head follow the same travelling wave. Its original synthesize
 roar now includes a descending low growl and a 27 Hz rumble, with a bounded peak
 and faded ends. Bass reproduction depends on the playback speakers.
 
-The Mah Jong bird folds its wings, walks between three corn patches on the
-table, and pauses to peck; kernels disappear as it eats. Player labels hide during
+The Mah Jong bird folds its wings, walks between three corn kernels on the
+table, and eats one at each stop. Its animation lasts about five seconds. Special
+creatures disappear with a quick 180 ms opacity fade while retaining their size. Player labels hide during
 look-around mode and return with the seated camera. Dragon claws are vermilion red. The guardian dog walks from the acting
 player's side toward their opposite partner and lowers its carried stick at the
 end. Phoenix feather shafts, eye highlights, claws, layered feathers, dragon

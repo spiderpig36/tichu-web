@@ -5,6 +5,11 @@ export const birdStops = [
   {x:-.1,z:.65},
 ];
 
+const stopSeconds=1.55;
+const walkSeconds=.85;
+const peckSeconds=.5;
+export const birdDuration=birdStops.length*stopSeconds+.2;
+
 /** Return a stop's approach direction and corn position.
  * @param index Destination index.
  * @returns Previous position, destination, heading and feeding point.
@@ -21,20 +26,20 @@ export function birdStop(index:number){
  * @returns Table position, heading, gait, peck depth and number of eaten kernels.
  */
 export function birdPose(age:number){
-  const index=Math.min(2,Math.max(0,Math.floor(age/2.6)));
-  const local=Math.max(0,age-index*2.6);
+  const index=Math.min(birdStops.length-1,Math.max(0,Math.floor(age/stopSeconds)));
+  const local=Math.max(0,age-index*stopSeconds);
   const stop=birdStop(index);
-  const progress=Math.min(1,local/1.05);
+  const progress=Math.min(1,local/walkSeconds);
   const smooth=progress*progress*(3-2*progress);
   const previousHeading=birdStop(Math.max(0,index-1)).heading;
   const turn=Math.atan2(Math.sin(stop.heading-previousHeading),Math.cos(stop.heading-previousHeading));
-  const peck=local>=1.05&&local<2.45?Math.pow(Math.sin((local-1.05)/.7*Math.PI),4):0;
+  const peck=local>=walkSeconds&&local<walkSeconds+peckSeconds?Math.pow(Math.sin((local-walkSeconds)/peckSeconds*Math.PI),4):0;
   return {
     x:stop.previous.x+(stop.destination.x-stop.previous.x)*smooth,
     z:stop.previous.z+(stop.destination.z-stop.previous.z)*smooth,
     heading:previousHeading+turn*Math.min(1,local/.4),
     gait:progress<1?Math.sin(local*22)*.06:0,
     peck,
-    eaten:index*2+(local>=1.4?1:0)+(local>=2.1?1:0),
+    eaten:index+(local>=walkSeconds+peckSeconds/2?1:0),
   };
 }

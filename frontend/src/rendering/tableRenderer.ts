@@ -1,3 +1,4 @@
+import { birdStops, birdStop, birdPose } from './birdForaging';
 import { WonCardStacks } from './wonCardStacks';
 import * as THREE from 'three';
 import { Backgrounds } from '../backgrounds';
@@ -100,7 +101,7 @@ export class TableRenderer {
     this.controls.maxPolarAngle=Math.PI*.48;
     this.resetCamera(false);
     this.backgrounds=new Backgrounds(this.scene,settingsHost,sun);
-    for(const kind of ['dragon','phoenix','dog','bird']) new GLTFLoader().load(`/models/${kind}.glb?v=4`,g=>this.prototypes.set(kind,{scene:g.scene,animations:g.animations}),undefined,()=>{});
+    for(const kind of ['dragon','phoenix','dog','bird']) new GLTFLoader().load(`/models/${kind}.glb?v=5`,g=>this.prototypes.set(kind,{scene:g.scene,animations:g.animations}),undefined,()=>{});
     this.renderer.domElement.addEventListener('pointerdown',this.pointerDown);
     this.renderer.domElement.addEventListener('pointerup',this.pointerUp);
     this.resizeObserver=new ResizeObserver(()=>this.resize());
@@ -123,16 +124,21 @@ export class TableRenderer {
    */
   setActive(active:boolean):void {if(this.active!==active){this.active=active;this.resetCamera(active);}}
 
+  /** Report whether the active camera is in look-around mode.
+   * @returns Whether player-relative labels should be hidden.
+   */
+  get lookingAround():boolean {return this.look;}
+
   /** Toggle drag-to-look controls.
    * @returns Whether free look is enabled.
    */
-  toggleLook():boolean {this.look=!this.look;this.controls.enabled=this.look;this.hand.visible=!this.look;return this.look;}
+  toggleLook():boolean {this.look=!this.look;document.body.classList.toggle('look-around',this.look);this.controls.enabled=this.look;this.hand.visible=!this.look;return this.look;}
 
   /** Restore a comfortable view of the table or garden.
    * @param playing Whether to use the seated camera.
    */
   resetCamera(playing=this.active):void {
-    this.look=false;this.controls.enabled=!playing;this.hand.visible=playing;
+    this.look=false;document.body.classList.remove('look-around');this.controls.enabled=!playing;this.hand.visible=playing;
     this.camera.position.set(...(playing?[0,4.5,6.6]:[11,9,14]) as [number,number,number]);
     this.controls.target.set(0,playing?1.5:1,-(playing?0:2));this.controls.update();
   }
@@ -264,14 +270,17 @@ export class TableRenderer {
         if(part.name==='Bird_pecking_head'||part.name==='Bird pecking head'){
           group.userData.head=part;group.userData.headY=part.position.y;
         }
+        if(part.name.startsWith('bird_foot_')){(group.userData.feet??=[]).push(part);}
         if(part.name==='Carried_stick'||part.name==='Carried stick')group.userData.stick=part;
       });
     }
     if(kind==='bird'){
       const corn=new THREE.Group();
-      for(let i=0;i<9;i++){
+      for(let i=0;i<birdStops.length*2;i++){
+        const stop=birdStop(Math.floor(i/2));
         const kernel=new THREE.Mesh(new THREE.SphereGeometry(.028,8,6),new THREE.MeshStandardMaterial({color:i%2?0xe9b33f:0xf6d779,roughness:.85}));
-        kernel.scale.set(1,.55,.7);kernel.position.set(Math.sin(i*2.4)*.1,1.665,.43+Math.cos(i*2.4)*.065);
+        const offset=i%2===0?-.028:.028;
+        kernel.scale.set(1,.55,.7);kernel.position.set(stop.cornX+Math.cos(stop.heading)*offset,1.665,stop.cornZ-Math.sin(stop.heading)*offset);
         corn.add(kernel);
       }
       this.effects.add(corn);group.userData.corn=corn;
@@ -304,7 +313,7 @@ export class TableRenderer {
     for(const effect of [...this.effects.children]){
       if(effect.userData.born===undefined)continue;
       const age=(now-effect.userData.born)/1000,kind=effect.userData.kind;
-      const duration=kind==='bomb'?3:kind==='dog'?7:kind==='bird'?6:7;
+      const duration=kind==='bomb'?3:kind==='dog'?7:kind==='bird'?8.6:7;
       if(age>duration){this.removeEffect(effect);continue;}
       const mixer=effect.userData.mixer as THREE.AnimationMixer|undefined;
       mixer?.update(delta);
@@ -329,12 +338,18 @@ export class TableRenderer {
           if(stick){const drop=THREE.MathUtils.clamp((age-5)/.55,0,1);stick.position.y=THREE.MathUtils.lerp(effect.userData.stickY,.055,drop);}
         }
       }else if(kind==='bird'){
-        effect.position.set(0,1.55,0);
-        const peck=Math.pow(Math.max(0,Math.sin((age-.5)*Math.PI*2)),4);
+        const pose=birdPose(age);
+        effect.position.set(pose.x,1.55+Math.abs(pose.gait)*.15,pose.z);
+        effect.rotation.set(0,pose.heading,pose.gait*.25);
+        const peck=pose.peck;
+        for(const foot of (effect.userData.feet??[]) as THREE.Object3D[]){
+          const step=pose.gait*(foot.name.endsWith('_-1')?1:-1);
+          foot.position.z=step;foot.position.y=.4+Math.max(0,step)*.6;
+        }
         const head=effect.userData.head as THREE.Object3D|undefined;
         if(head){head.rotation.x=peck*1.05;head.position.y=effect.userData.headY-peck*.3;}
         const corn=effect.userData.corn as THREE.Group|undefined;
-        corn?.children.forEach((kernel,index)=>{kernel.visible=index>=Math.max(0,Math.floor(age-.7));});
+        corn?.children.forEach((kernel,index)=>{kernel.visible=index>=pose.eaten;});
       }else if(kind==='phoenix'){
         effect.position.set(Math.sin(age*1.8)*.6,2.15+Math.sin(Math.min(age/7,1)*Math.PI)*1.5,Math.cos(age)*.4);
         effect.rotation.y=Math.sin(age*.8)*.65;
@@ -350,6 +365,7 @@ export class TableRenderer {
 
   /** Release WebGL resources and all registered listeners. */
   dispose():void {
+    document.body.classList.remove('look-around');
     this.wonCards.dispose();this.backgrounds.dispose();cardSounds.stop();this.dead=true;this.renderer.setAnimationLoop(null);for(const effect of [...this.effects.children])this.removeEffect(effect);this.resizeObserver.disconnect();this.controls.dispose();
     this.renderer.domElement.removeEventListener('pointerdown',this.pointerDown);this.renderer.domElement.removeEventListener('pointerup',this.pointerUp);
     this.scene.traverse((obj)=>{if(obj instanceof THREE.Mesh)obj.geometry.dispose();});

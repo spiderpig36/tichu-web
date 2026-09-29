@@ -55,3 +55,5 @@
 .creature-overlay{position:fixed;inset:0;z-index:3;pointer-events:none}
 .playbar,.camera-tools{z-index:4}
 .modal-shade{z-index:30}
+
+.look-around .opponent{visibility:hidden;pointer-events:none}

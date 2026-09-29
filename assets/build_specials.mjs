@@ -272,7 +272,7 @@ for (let i = 0; i < 38; i++) {
             [0.31, -0.48, side * (0.43 + toe * 0.07)],
           ],
           0.019,
-          ivory,
+          red,
         );
     }
   }
@@ -407,27 +407,10 @@ for (const kind of ["bird", "phoenix"]) {
       [0.008, 0.009, 0.008],
       ivory,
     );
-    tube(
-      root,
-      "Leg",
-      [
-        [side * 0.12, 0.4, 0],
-        [side * 0.12, 0.16, 0.12],
-      ],
-      0.024,
-      gold,
-    );
+    const foot = joint(root, `${kind}_foot_${side}`, [side * .12, .4, 0]);
+    tube(foot, "Leg", [[0, 0, 0], [0, -.24, .12]], .024, gold);
     for (let toe = 0; toe < 3; toe++)
-      tube(
-        root,
-        "Toe",
-        [
-          [side * 0.12, 0.16, 0.12],
-          [side * 0.12 + (toe - 1) * 0.075, 0.15, 0.29],
-        ],
-        0.014,
-        ink,
-      );
+      tube(foot, "Toe", [[0, -.24, .12], [(toe - 1) * .075, -.25, .29]], .014, ink);
     const wing = joint(root, `${kind}_wing_${side}`, [
       side * 0.19,
       0.72,

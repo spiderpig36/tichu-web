@@ -1,6 +1,6 @@
 # Tichu · The Garden
 
-A playable four-seat Tichu game with a FastAPI rules server and a Three.js WebGL frontend. The table, cards, opponents' hidden hands and special-card effects are rendered in 3D. The garden and creature models are authored in Blender.
+A playable four-seat Tichu game with a FastAPI rules server and a Three.js WebGL frontend. The table, cards, opponents' hidden hands and special-card effects are rendered in 3D. The garden is authored in Blender; creature models use reproducible geometry and animation definitions with optional Blender copies.
 
 ## Play locally
 
@@ -80,9 +80,9 @@ New strategic seats use API kind `greedy`. The legacy API kind `minimax` also ma
 
 ## Blender assets
 
-`assets/garden-detailed.blend` is the editable garden: pond, lotus flowers, arched bridge, golden tiled pavilion with painted brackets and lattice screens, wooden table, benches, white and lilac flowering shrubs, branching trees with individual leaves, a crimson maple, willows, lanterns and an open stone moon gate. A narrow curved flagstone walk connects the gate to the table terrace; a strip of bank separates the pond from that terrace. The supplied garden photographs guide the architecture and planting. The four creature `.blend` files are editable too. `frontend/public/models/` contains their ready-to-use GLB exports.
+`assets/garden-detailed.blend` is the editable garden: pond, lotus flowers, arched bridge, golden tiled pavilion with painted brackets and lattice screens, wooden table, benches, white and lilac flowering shrubs, branching trees with individual leaves, a crimson maple, willows, lanterns and an open stone moon gate. A narrow curved flagstone walk connects the gate to the table terrace; a strip of bank separates the pond from that terrace. The supplied garden photographs guide the architecture and planting. The creature GLBs in `frontend/public/models/` are generated from `assets/build_specials.mjs`. The existing creature `.blend` files are earlier editable snapshots; regenerate them with `assets/build_specials.py` in a working Blender runtime to match the latest GLBs.
 
-Regenerate with a working Blender installation:
+Regenerate the creatures without a graphics context using `node assets/build_specials.mjs` (requires `npm ci` in `frontend`). To also regenerate editable Blender copies, ensure Node.js is on PATH and use a working Blender installation:
 
 ```sh
 blender --background --python assets/build_garden.py
@@ -188,3 +188,21 @@ builds, shared secrets, persistent Redis, optional HTTPS ingress and upgrades.
 Render the manifests without deploying with `make k8s-render`. After configuring
 images and creating the secret as documented, deploy with `kubectl apply -k
 deploy/kubernetes`.
+
+
+## Special-card creature presentation
+
+Special creatures render on a transparent, pointer-transparent foreground canvas
+above the table labels. The main garden keeps its original renderer. The dragon
+has a continuous tapered body with two animated morph targets; its scale rings,
+limbs and detailed head follow the same travelling wave. Its original synthesized
+roar now includes a descending low growl and a 27 Hz rumble, with a bounded peak
+and faded ends. Bass reproduction depends on the playback speakers.
+
+The Mah Jong bird folds its wings and pecks a small group of corn kernels on the
+table; kernels disappear as it eats. The guardian dog walks from the acting
+player's side toward their opposite partner and lowers its carried stick at the
+end. Phoenix feather shafts, eye highlights, claws, layered feathers, dragon
+antlers and whiskers, and the dog's mane provide additional small details. Local
+seat rotation determines the dog route for every viewer. Leaving the table clears
+creatures, corn, animation mixers and active sounds.

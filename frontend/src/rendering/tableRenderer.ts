@@ -23,6 +23,8 @@ export class TableRenderer {
   private backgrounds:Backgrounds;
   private camera = new THREE.PerspectiveCamera(48, 1, .05, 1000);
   private renderer: THREE.WebGLRenderer;
+  private effectRenderer: THREE.WebGLRenderer;
+  private effectScene = new THREE.Scene();
   private controls: OrbitControls;
   private hand = new THREE.Group();
   private table = new THREE.Group();
@@ -67,6 +69,18 @@ export class TableRenderer {
     this.renderer.shadowMap.enabled=true;
     this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
     container.append(this.renderer.domElement);
+    this.effectRenderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
+    this.effectRenderer.setPixelRatio(Math.min(devicePixelRatio,1.75));
+    this.effectRenderer.outputColorSpace=this.renderer.outputColorSpace;
+    this.effectRenderer.toneMapping=this.renderer.toneMapping;
+    this.effectRenderer.toneMappingExposure=this.renderer.toneMappingExposure;
+    this.effectRenderer.setClearColor(0,0);
+    this.effectRenderer.domElement.className='creature-overlay';
+    document.body.append(this.effectRenderer.domElement);
+    this.effectScene.add(new THREE.HemisphereLight(0xc3e5ee,0x345635,2.3));
+    const creatureLight=new THREE.DirectionalLight(0xffd6a0,3.4);
+    creatureLight.position.set(-7,14,6);
+    this.effectScene.add(creatureLight,this.effects);
     this.scene.background=new THREE.Color('#172c34');
     this.scene.fog=new THREE.FogExp2('#172c34',.019);
     this.scene.add(new THREE.HemisphereLight(0xc3e5ee,0x345635,2.3));
@@ -79,14 +93,14 @@ export class TableRenderer {
       const lamp=new THREE.PointLight(0xffa34e,12,5,2); lamp.position.set(x,1.4,z);this.scene.add(lamp);
     }
     this.wonCards=new WonCardStacks(this.card());
-    this.scene.add(this.camera,this.table,this.opponents,this.wonCards,this.effects);
+    this.scene.add(this.camera,this.table,this.opponents,this.wonCards);
     this.camera.add(this.hand);
     this.controls=new OrbitControls(this.camera,this.renderer.domElement);
     this.controls.enableDamping=true;this.controls.enablePan=false;this.controls.minDistance=4;this.controls.maxDistance=22;
     this.controls.maxPolarAngle=Math.PI*.48;
     this.resetCamera(false);
     this.backgrounds=new Backgrounds(this.scene,settingsHost,sun);
-    for(const kind of ['dragon','phoenix','dog','bird']) new GLTFLoader().load(`/models/${kind}.glb?v=3`,g=>this.prototypes.set(kind,{scene:g.scene,animations:g.animations}),undefined,()=>{});
+    for(const kind of ['dragon','phoenix','dog','bird']) new GLTFLoader().load(`/models/${kind}.glb?v=4`,g=>this.prototypes.set(kind,{scene:g.scene,animations:g.animations}),undefined,()=>{});
     this.renderer.domElement.addEventListener('pointerdown',this.pointerDown);
     this.renderer.domElement.addEventListener('pointerup',this.pointerUp);
     this.resizeObserver=new ResizeObserver(()=>this.resize());
@@ -230,24 +244,40 @@ export class TableRenderer {
    * @param event Newly received public event.
    */
   private effect(event:GameEvent):void {
-    for(const kind of specialCards(event)){cardSounds.play(kind);this.spawnCreature(kind);}
-    if(event.kind==='bomb')this.spawnCreature('bomb');
+    for(const kind of specialCards(event)){cardSounds.play(kind);this.spawnCreature(kind,event.player_idx);}
+    if(event.kind==='bomb')this.spawnCreature('bomb',event.player_idx);
   }
 
   /** Show an individual creature or bomb, including plays containing multiple specials.
    * @param kind Creature identity or bomb effect.
+   * @param player Acting seat, used for the dog’s delivery route.
    */
-  private spawnCreature(kind:string):void {
-    const group=new THREE.Group();group.userData={born:performance.now(),kind:kind};group.position.y=2.0;
+  private spawnCreature(kind:string,player:number|null):void {
+    const group=new THREE.Group();group.userData={born:performance.now(),kind:kind,seat:((player??0)-(this.state?.player_idx??0)+4)%4};group.position.y=2.0;
     const model=this.prototypes.get(kind);
     if(model){
       const clone=model.scene.clone(true);clone.scale.setScalar(.65);group.add(clone);
       const mixer=new THREE.AnimationMixer(clone);
       for(const clip of model.animations)mixer.clipAction(clip).play();
       group.userData.mixer=mixer;group.userData.model=clone;
+      clone.traverse(part=>{
+        if(part.name==='Bird_pecking_head'||part.name==='Bird pecking head'){
+          group.userData.head=part;group.userData.headY=part.position.y;
+        }
+        if(part.name==='Carried_stick'||part.name==='Carried stick')group.userData.stick=part;
+      });
+    }
+    if(kind==='bird'){
+      const corn=new THREE.Group();
+      for(let i=0;i<9;i++){
+        const kernel=new THREE.Mesh(new THREE.SphereGeometry(.028,8,6),new THREE.MeshStandardMaterial({color:i%2?0xe9b33f:0xf6d779,roughness:.85}));
+        kernel.scale.set(1,.55,.7);kernel.position.set(Math.sin(i*2.4)*.1,1.665,.43+Math.cos(i*2.4)*.065);
+        corn.add(kernel);
+      }
+      this.effects.add(corn);group.userData.corn=corn;
     }
     const colors:Record<string,number>={dragon:0xffb94f,phoenix:0xff6534,dog:0x94dcca,bird:0xeee7a6,bomb:0xff8838};
-    const positions=new Float32Array(180*3);
+    const positions=new Float32Array((kind==='bird'||kind==='dog'?0:180)*3);
     for(let i=0;i<positions.length;i++)positions[i]=(Math.random()-.5)*2;
     const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(positions,3));
     const particles=new THREE.Points(geo,new THREE.PointsMaterial({color:colors[kind],size:.06,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}));
@@ -258,6 +288,8 @@ export class TableRenderer {
    * @param effect Transient creature or particle group.
    */
   private removeEffect(effect:THREE.Object3D):void {
+    const corn=effect.userData.corn as THREE.Group|undefined;
+    if(corn){corn.traverse(obj=>{if(obj instanceof THREE.Mesh){obj.geometry.dispose();(obj.material as THREE.Material).dispose();}});this.effects.remove(corn);}
     const mixer=effect.userData.mixer as THREE.AnimationMixer|undefined;
     if(mixer){mixer.stopAllAction();mixer.uncacheRoot(effect.userData.model);}
     effect.traverse(obj=>{if(obj instanceof THREE.Points){obj.geometry.dispose();(obj.material as THREE.Material).dispose();}});
@@ -270,36 +302,57 @@ export class TableRenderer {
     this.controls.update();this.backgrounds.update(now/1000);
     for(const mesh of this.table.children){if(mesh.userData.target)mesh.position.lerp(mesh.userData.target,1-Math.exp(-8*delta));}
     for(const effect of [...this.effects.children]){
+      if(effect.userData.born===undefined)continue;
       const age=(now-effect.userData.born)/1000,kind=effect.userData.kind;
-      const duration=kind==='bomb'?3:5;
+      const duration=kind==='bomb'?3:kind==='dog'?7:kind==='bird'?6:7;
       if(age>duration){this.removeEffect(effect);continue;}
       const mixer=effect.userData.mixer as THREE.AnimationMixer|undefined;
       mixer?.update(delta);
       const envelope=Math.min(1,age/.3,(duration-age)/.6);
       effect.scale.setScalar(Math.max(.001,envelope));
       if(kind==='dragon'){
-        effect.position.set(Math.sin(age*1.3)*.9,2.3+Math.sin(age*2)*.22,Math.cos(age*1.3)*.5);
-        effect.rotation.y=-age*.55;
+        effect.position.set(Math.sin(age*.7)*.2,2.05+Math.sin(age*1.2)*.1,0);
+        effect.rotation.y=Math.sin(age*.5)*.22;
       }else if(kind==='dog'){
-        effect.position.set(Math.sin(age*1.4)*1.6,1.85+Math.abs(Math.sin(age*6))*.22,.35);
-        effect.rotation.y=Math.cos(age*1.4)>0?0:Math.PI;
-      }else if(kind==='phoenix'||kind==='bird'){
-        effect.position.set(Math.sin(age*1.8)*.6,2.15+Math.sin(Math.min(age/5,1)*Math.PI)*1.5,Math.cos(age)*.4);
+        const angle=effect.userData.seat*Math.PI/2;
+        const start=new THREE.Vector3(Math.sin(angle)*2.25,1.63,Math.cos(angle)*1.5);
+        const progress=THREE.MathUtils.clamp((age-.5)/4.5,0,1);
+        effect.position.set(start.x*(1-2*progress),1.63+Math.sin(progress*Math.PI)*Math.abs(Math.sin(age*9))*.025,start.z*(1-2*progress));
+        effect.rotation.y=Math.atan2(start.z,-start.x);
+        if(progress===1){
+          if(mixer)mixer.timeScale=0;
+          const stick=effect.userData.stick as THREE.Object3D|undefined;
+          if(stick&&!effect.userData.delivered){
+            effect.updateMatrixWorld(true);effect.attach(stick);
+            effect.userData.delivered=true;effect.userData.stickY=stick.position.y;
+          }
+          if(stick){const drop=THREE.MathUtils.clamp((age-5)/.55,0,1);stick.position.y=THREE.MathUtils.lerp(effect.userData.stickY,.055,drop);}
+        }
+      }else if(kind==='bird'){
+        effect.position.set(0,1.55,0);
+        const peck=Math.pow(Math.max(0,Math.sin((age-.5)*Math.PI*2)),4);
+        const head=effect.userData.head as THREE.Object3D|undefined;
+        if(head){head.rotation.x=peck*1.05;head.position.y=effect.userData.headY-peck*.3;}
+        const corn=effect.userData.corn as THREE.Group|undefined;
+        corn?.children.forEach((kernel,index)=>{kernel.visible=index>=Math.max(0,Math.floor(age-.7));});
+      }else if(kind==='phoenix'){
+        effect.position.set(Math.sin(age*1.8)*.6,2.15+Math.sin(Math.min(age/7,1)*Math.PI)*1.5,Math.cos(age)*.4);
         effect.rotation.y=Math.sin(age*.8)*.65;
       }
       for(const obj of effect.children)if(obj instanceof THREE.Points){obj.scale.setScalar(kind==='bomb'?age*3:1+age*.5);(obj.material as THREE.PointsMaterial).opacity=Math.max(0,1-age/duration)*.65;}
     }
     this.renderer.render(this.scene,this.camera);
+    this.effectRenderer.render(this.effectScene,this.camera);
   };
 
   /** Resize projection and retain a readable hand on narrow screens. */
-  private resize():void {const w=this.container.clientWidth,h=this.container.clientHeight;this.camera.aspect=w/Math.max(h,1);this.camera.updateProjectionMatrix();this.renderer.setSize(w,h);if(this.state)this.layoutHand();}
+  private resize():void {const w=this.container.clientWidth,h=this.container.clientHeight;this.camera.aspect=w/Math.max(h,1);this.camera.updateProjectionMatrix();this.renderer.setSize(w,h);this.effectRenderer.setSize(w,h);if(this.state)this.layoutHand();}
 
   /** Release WebGL resources and all registered listeners. */
   dispose():void {
     this.wonCards.dispose();this.backgrounds.dispose();cardSounds.stop();this.dead=true;this.renderer.setAnimationLoop(null);for(const effect of [...this.effects.children])this.removeEffect(effect);this.resizeObserver.disconnect();this.controls.dispose();
     this.renderer.domElement.removeEventListener('pointerdown',this.pointerDown);this.renderer.domElement.removeEventListener('pointerup',this.pointerUp);
     this.scene.traverse((obj)=>{if(obj instanceof THREE.Mesh)obj.geometry.dispose();});
-    this.textures.forEach(t=>t.dispose());this.materialCache.forEach(m=>m.dispose());this.edge.dispose();this.renderer.dispose();this.renderer.domElement.remove();
+    this.textures.forEach(t=>t.dispose());this.materialCache.forEach(m=>m.dispose());this.edge.dispose();this.renderer.dispose();this.renderer.domElement.remove();this.effectRenderer.dispose();this.effectRenderer.domElement.remove();
   }
 }

@@ -33,7 +33,7 @@ class CardSounds {
    */
   private async load(kind:SpecialKind):Promise<void>{
     try{
-      const response=await fetch(`/audio/${kind}.wav`);
+      const response=await fetch(`/audio/${kind}.wav?v=2`);
       if(response.ok&&this.context)this.buffers.set(kind,await this.context.decodeAudioData(await response.arrayBuffer()));
     }catch{}
   }

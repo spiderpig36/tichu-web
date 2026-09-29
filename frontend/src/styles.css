@@ -51,3 +51,7 @@
 .playbar>.hint{text-align:right}
 .playbar .call.unavailable{visibility:hidden}
 @media(max-width:700px){.playbar{height:95px;min-height:95px;grid-template-columns:1fr;grid-template-rows:auto auto;gap:.25rem;padding:.35rem .7rem}.playbar .hand-info{display:flex;justify-content:space-between;align-items:center;gap:.5rem}.playbar .hand-info span{margin:0}.playbar>.button-row{justify-self:center}.playbar button{padding:.45rem .6rem}}
+
+.creature-overlay{position:fixed;inset:0;z-index:3;pointer-events:none}
+.playbar,.camera-tools{z-index:4}
+.modal-shade{z-index:30}

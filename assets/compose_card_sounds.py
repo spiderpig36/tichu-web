@@ -26,9 +26,13 @@ def create_sound(kind,duration):
         t=i/RATE
         noise=.86*noise+.14*rng.uniform(-1,1)
         if kind=='dragon':
-            frequency=95-40*t/duration+7*math.sin(19*t)
+            frequency=48-18*t/duration+3*math.sin(13*t)
             phase+=math.tau*frequency/RATE
-            value=(math.sin(phase)+.4*math.sin(phase*2.02)+noise*2)*(.65+.35*math.sin(29*t)**2)*math.exp(-1.4*t)
+            chest=math.sin(phase)+.48*math.sin(phase*2)+.23*math.sin(phase*3)
+            throat=math.tanh(2.5*(chest+noise*1.4))
+            rumble=math.sin(math.tau*27*t)*(.6+.4*math.sin(7*t)**2)
+            attack=min(1,t/.18)
+            value=(throat*.6+chest*.35+rumble*.55)*attack*math.exp(-.75*t)*(.8+.2*math.sin(21*t)**2)
         elif kind=='phoenix':
             frequency=540+900*t/duration
             phase+=math.tau*frequency/RATE
@@ -52,5 +56,5 @@ def create_sound(kind,duration):
         output.writeframes(b''.join(struct.pack('<h',round(v*gain*32767)) for v in values))
 
 
-for kind,duration in [('dragon',1.65),('phoenix',1.5),('dog',.85),('bird',.78)]:
+for kind,duration in [('dragon',3.6),('phoenix',1.5),('dog',.85),('bird',.78)]:
     create_sound(kind,duration)

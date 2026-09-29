@@ -58,10 +58,10 @@
 
 .look-around .opponent{visibility:hidden;pointer-events:none}
 
-.tichu-announcements{position:fixed;inset:0;z-index:15;pointer-events:none;display:flex;justify-content:center;align-items:flex-start;padding-top:clamp(150px,28vh,290px)}
-.tichu-call-banner{width:min(560px,92vw);padding:1.15rem 1.8rem;text-align:center;background:linear-gradient(110deg,#291909f5,#583b17fa,#291909f5);border:2px solid #f0ce78;border-radius:9px;box-shadow:0 0 0 6px #e4b75d20,0 15px 65px #0009,0 0 65px #e5b34250;animation:tichu-arrive .45s ease-out both}
-.tichu-call-banner strong{display:block;font-family:Marcellus,Georgia,serif;font-size:clamp(2.4rem,6vw,4rem);letter-spacing:.09em;line-height:1.1;margin:.25rem 0;color:#ffe5a0;text-shadow:0 2px 15px #e8952255}
-.call-caller{font-size:1rem;color:#fff3d9}.call-stake{font-size:.85rem;color:#f7ddb1}
+.tichu-announcements{position:fixed;inset:0;z-index:15;pointer-events:none;display:flex;justify-content:center;align-items:flex-start;padding-top:max(.4rem,env(safe-area-inset-top))}
+.tichu-call-banner{width:min(560px,92vw);padding:.4rem 1rem;text-align:center;background:linear-gradient(110deg,#291909f5,#583b17fa,#291909f5);border:2px solid #f0ce78;border-radius:9px;box-shadow:0 0 0 6px #e4b75d20,0 15px 65px #0009,0 0 65px #e5b34250;animation:tichu-arrive .45s ease-out both}
+.tichu-call-banner strong{display:block;font-family:Marcellus,Georgia,serif;font-size:clamp(1.6rem,4vw,2.2rem);letter-spacing:.09em;line-height:1.1;margin:.1rem 0;color:#ffe5a0;text-shadow:0 2px 15px #e8952255}
+.call-caller{font-size:.85rem;color:#fff3d9}.call-stake{font-size:.75rem;color:#f7ddb1}
 .tichu-call-banner.grand-call{background:linear-gradient(110deg,#381010f5,#812b19fa,#381010f5);border-color:#ffe0a0;box-shadow:0 0 0 6px #f2a64e30,0 15px 65px #0009,0 0 90px #e6563460}
 .player-badge.tichu-declared{border:2px solid #e8bc5d;background:#4a351ddd}.player-badge.grand-declared{border:2px solid #f7ca7d;background:#65291ddd}.player-badge.tichu-declared span,.player-badge.grand-declared span{color:#ffe4ac;font-weight:600}
 @keyframes tichu-arrive{from{opacity:0;transform:translateY(-16px) scale(.88)}to{opacity:1;transform:translateY(0) scale(1)}}

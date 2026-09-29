@@ -207,3 +207,12 @@ end. Phoenix feather shafts, eye highlights, claws, layered feathers, dragon
 antlers and whiskers, and the dog's mane provide additional small details. Local
 seat rotation determines the dog route for every viewer. Leaving the table clears
 creatures, corn, animation mixers and active sounds.
+
+
+Confirmed Tichu calls display a large, queued announcement naming the caller and
+showing the 100-point stake. Grand Tichu uses a red-and-gold banner, a two-strike
+gong and the 200-point stake. Opponent badges retain the call highlight until
+the round ends. Calls from humans and bots use public events; polling does not
+repeat announcements, and reconnecting does not replay old calls. The synthesized
+gong respects the existing effects mute setting and browser audio unlock rules.
+Leaving a table cancels queued announcements and sounds.

@@ -235,11 +235,13 @@ class GameManager:
         if game.state.play_state == PlayState.GRAND_TICHU:
             for seat, kind in enumerate(session.player_kinds):
                 if kind != PlayerKind.HUMAN and seat not in game.state.grand_decisions:
-                    game.select_grand_tichu(
-                        seat,
+                    called = (
                         game.players[seat].get_grand_tichu_play(game.state)
-                        == "grand_tichu",
+                        == "grand_tichu"
                     )
+                    game.select_grand_tichu(seat, called)
+                    if called:
+                        self._event(session, "grand_tichu", seat)
         if game.state.play_state == PlayState.PUSH:
             for seat, kind in enumerate(session.player_kinds):
                 if kind != PlayerKind.HUMAN and seat not in game.state.exchanges:

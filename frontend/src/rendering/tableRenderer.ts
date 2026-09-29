@@ -1,3 +1,4 @@
+import { TichuAnnouncements } from '../tichuAnnouncements';
 import { birdStops, birdStop, birdPose } from './birdForaging';
 import { WonCardStacks } from './wonCardStacks';
 import * as THREE from 'three';
@@ -21,6 +22,7 @@ export function cardImage(card: CardDTO): string {
 /** Persistent WebGL garden, pickable 3D hands and synchronized table animations. */
 export class TableRenderer {
   private scene = new THREE.Scene();
+  private announcements=new TichuAnnouncements();
   private backgrounds:Backgrounds;
   private camera = new THREE.PerspectiveCamera(48, 1, .05, 1000);
   private renderer: THREE.WebGLRenderer;
@@ -112,7 +114,7 @@ export class TableRenderer {
 
   /** Clear the departed game's objects and restore the garden camera. */
   resetSession():void {
-    cardSounds.stop();
+    cardSounds.stop();this.announcements.clear();
     this.hand.clear();this.table.clear();this.opponents.clear();this.wonCards.reset();
     for(const effect of [...this.effects.children])this.removeEffect(effect);this.handKey='';this.tableKey='';this.eventCursor=-1;
     this.state=null;this.selected.clear();this.active=false;this.down=null;
@@ -250,6 +252,10 @@ export class TableRenderer {
    * @param event Newly received public event.
    */
   private effect(event:GameEvent):void {
+    if((event.kind==='tichu'||event.kind==='grand_tichu')&&event.player_idx!==null){
+      const seat=(event.player_idx-(this.state?.player_idx??0)+4)%4;
+      this.announcements.announce(['You','Right opponent','Your partner','Left opponent'][seat],event.kind==='grand_tichu');
+    }
     for(const kind of specialCards(event)){cardSounds.play(kind);this.spawnCreature(kind,event.player_idx);}
     if(event.kind==='bomb')this.spawnCreature('bomb',event.player_idx);
   }
@@ -366,6 +372,7 @@ export class TableRenderer {
   /** Release WebGL resources and all registered listeners. */
   dispose():void {
     document.body.classList.remove('look-around');
+    this.announcements.dispose();
     this.wonCards.dispose();this.backgrounds.dispose();cardSounds.stop();this.dead=true;this.renderer.setAnimationLoop(null);for(const effect of [...this.effects.children])this.removeEffect(effect);this.resizeObserver.disconnect();this.controls.dispose();
     this.renderer.domElement.removeEventListener('pointerdown',this.pointerDown);this.renderer.domElement.removeEventListener('pointerup',this.pointerUp);
     this.scene.traverse((obj)=>{if(obj instanceof THREE.Mesh)obj.geometry.dispose();});

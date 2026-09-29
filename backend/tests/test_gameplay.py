@@ -26,6 +26,22 @@ class GameplayTests(unittest.TestCase):
             )
         self.game_id = self.session.game_id
 
+    def test_bot_grand_calls_publish_one_event_each(self):
+        """Publish confirmed bot Grand Tichu calls once for every connected viewer."""
+        session, _ = self.manager.create_game(
+            CreateGameRequest(player_kinds=["human", "random", "greedy", "random"], seed=7)
+        )
+        with patch(
+            "tichu.players.random_player.RandomPlayer.get_grand_tichu_play",
+            return_value="grand_tichu",
+        ):
+            self.manager.start_game(session.game_id, 0)
+            self.manager._setup_bots(session)
+        calls = [event for event in session.events if event["kind"] == "grand_tichu"]
+        self.assertEqual([event["player_idx"] for event in calls], [1, 2, 3])
+        self.assertEqual(len({event["id"] for event in calls}), 3)
+        self.assertTrue(all(event["cards"] == [] for event in calls))
+
     def deal(self):
         """Advance the fixture through Grand Tichu to fourteen-card hands."""
         self.manager.start_game(self.game_id, 0)

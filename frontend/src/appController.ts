@@ -215,7 +215,7 @@ export class AppController {
    * @param seat Seat index.
    * @returns Badge markup.
    */
-  private playerBadge(seat:number):string{const s=this.state!,p=s.players[seat];return `<div class="player-badge ${s.current_player_idx===seat&&s.phase==='play'?'current':''}"><strong>${this.seat(seat)}</strong><span>${p.hand_count} cards${p.has_passed?' · passed':''}${p.grand_tichu_called?' · GRAND TICHU':p.tichu_called?' · TICHU':''}${s.player_rankings.includes(seat)?` · #${s.player_rankings.indexOf(seat)+1}`:''}</span></div>`;}
+  private playerBadge(seat:number):string{const s=this.state!,p=s.players[seat];return `<div class="player-badge ${p.grand_tichu_called?'grand-declared':p.tichu_called?'tichu-declared':''} ${s.current_player_idx===seat&&s.phase==='play'?'current':''}"><strong>${this.seat(seat)}</strong><span>${p.hand_count} cards${p.has_passed?' · passed':''}${p.grand_tichu_called?' · GRAND TICHU':p.tichu_called?' · TICHU':''}${s.player_rankings.includes(seat)?` · #${s.player_rankings.indexOf(seat)+1}`:''}</span></div>`;}
 
   /** Format a normal card rank.
    * @param rank Numeric rank.

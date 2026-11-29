@@ -13,9 +13,15 @@ concurrency:
   group: cx33-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  build-and-deploy:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tichu_backend: ${{ steps.tichu_backend.outputs.digest }}
+      tichu_frontend: ${{ steps.tichu_frontend.outputs.digest }}
     steps:
     - name: Check out application
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -55,52 +61,68 @@ jobs:
         npm run typecheck
     - name: Set up image builder
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-    - name: Build tichu-backend
+    - name: Sign in to GitHub Container Registry
+      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    - name: Build and publish tichu-backend
+      id: tichu_backend
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
       with:
         context: .
         file: tichu-web/backend/Dockerfile
         platforms: linux/amd64
-        load: true
-        tags: docker.io/local/tichu-backend:${{ github.sha }}
+        push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        tags: ghcr.io/spiderpig36/tichu-backend:${{ github.sha }}
+        labels: |
+          org.opencontainers.image.source=https://github.com/spiderpig36/tichu-web
+          org.opencontainers.image.revision=${{ github.sha }}
         cache-from: type=gha,scope=tichu-backend
         cache-to: type=gha,mode=max,scope=tichu-backend
-    - name: Build tichu-frontend
+    - name: Build and publish tichu-frontend
+      id: tichu_frontend
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
       with:
         context: .
         file: tichu-web/frontend/Dockerfile
         platforms: linux/amd64
-        load: true
-        tags: docker.io/local/tichu-frontend:${{ github.sha }}
+        push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        tags: ghcr.io/spiderpig36/tichu-frontend:${{ github.sha }}
+        labels: |
+          org.opencontainers.image.source=https://github.com/spiderpig36/tichu-web
+          org.opencontainers.image.revision=${{ github.sha }}
         cache-from: type=gha,scope=tichu-frontend
         cache-to: type=gha,mode=max,scope=tichu-frontend
-    - name: Configure restricted release connection
-      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+  promote:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - name: Check out the private infrastructure repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: spiderpig36/infrastructure
+        ref: main
+        fetch-depth: 0
+        ssh-key: ${{ secrets.INFRASTRUCTURE_SSH_KEY }}
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: Install manifest tooling
+      run: python -m pip install PyYAML==6.0.3
+    - name: Verify public images and update GitOps manifests
       env:
-        RELEASE_KEY: ${{ secrets.CX33_RELEASE_KEY }}
-        KNOWN_HOSTS: ${{ secrets.CX33_KNOWN_HOSTS }}
+        SOURCE_REVISION: ${{ github.sha }}
+        RUN_NUMBER: ${{ github.run_number }}
+        TICHU_BACKEND: ${{ needs.build.outputs.tichu_backend }}
+        TICHU_FRONTEND: ${{ needs.build.outputs.tichu_frontend }}
       run: |
-        umask 077
-        mkdir -p "$RUNNER_TEMP/cx33-ssh"
-        printf "%s\n" "$RELEASE_KEY" > "$RUNNER_TEMP/cx33-ssh/key"
-        printf "%s\n" "$KNOWN_HOSTS" > "$RUNNER_TEMP/cx33-ssh/known_hosts"
-    - name: Import images and deploy through Argo CD
-      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-      env:
-        CX33_HOST: ${{ secrets.CX33_HOST }}
-      timeout-minutes: 25
-      run: |
-        set -euo pipefail
-        images=("docker.io/local/tichu-backend:$GITHUB_SHA" "docker.io/local/tichu-frontend:$GITHUB_SHA")
-        {
-          printf '{"revision":"%s","run_number":%s}\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER"
-          docker image save "${images[@]}" | gzip -1
-        } | ssh -T -i "$RUNNER_TEMP/cx33-ssh/key" \
-          -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
-          -o UserKnownHostsFile="$RUNNER_TEMP/cx33-ssh/known_hosts" \
-          -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=5 \
-          "app-release@$CX33_HOST" release
-    - name: Remove temporary release credentials
-      if: always()
-      run: rm -rf "$RUNNER_TEMP/cx33-ssh"
+        python scripts/promote_release.py --app tichu \
+          --revision "$SOURCE_REVISION" --run-number "$RUN_NUMBER" \
+          --image "tichu-backend=$TICHU_BACKEND" \
+          --image "tichu-frontend=$TICHU_FRONTEND"

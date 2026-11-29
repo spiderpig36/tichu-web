@@ -226,9 +226,11 @@ type checks, Linux AMD64 image builds, and deployment to
 The workflow checks out the engine commit pinned in `.github/engine-revision`;
 push an engine change first, then update that file to release it with this app.
 
-Images are transferred privately over verified SSH using an app-scoped release
-key stored in GitHub Actions secrets. The receiver updates only Tichu's image
-tags in the private infrastructure repository, and Argo CD performs the rollout.
-The workflow waits for the submitted images to become healthy. No laptop or
-manual infrastructure commit is needed. CI credentials, server provisioning,
-and workflow generation are maintained in the infrastructure repository.
+Images are published to the public GHCR packages `spiderpig36/tichu-backend`
+and `spiderpig36/tichu-frontend`. After verifying anonymous image access, a
+separate promotion job commits both exact image digests to the private
+infrastructure repository using its dedicated encrypted Actions deploy key.
+Argo CD performs the rollout and Kubernetes pulls images directly from GHCR.
+Actions reports publication status; rollout health is shown in Argo CD.
+CI credential setup, promotion logic, and workflow generation are maintained
+in the infrastructure repository.

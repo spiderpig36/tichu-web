@@ -224,14 +224,15 @@ Leaving a table cancels queued announcements and sounds.
 Pushing to `main` runs `.github/workflows/deploy.yml`: backend tests, frontend
 type checks, Linux AMD64 image builds, and deployment to
 <https://tichu.nic-dorner.ch>. Pull requests test and build without deploying.
-The workflow checks out the engine commit pinned in `.github/engine-revision`;
-push an engine change first, then update that file to release it with this app.
+The workflow checks out the engine commit pinned in `.github/engine-revision`.
+Pushing engine changes to `spiderpig36/tichu` automatically advances that file
+and triggers this build; no manual dependency update is required.
 
 Images are published to the public GHCR packages `spiderpig36/tichu-backend`
-and `spiderpig36/tichu-frontend`. After verifying anonymous image access, a
-separate promotion job commits both exact image digests to the private
-infrastructure repository using its dedicated encrypted Actions deploy key.
-Argo CD performs the rollout and Kubernetes pulls images directly from GHCR.
-Actions reports publication status; rollout health is shown in Argo CD.
-CI credential setup, promotion logic, and workflow generation are maintained
-in the infrastructure repository.
+and `spiderpig36/tichu-frontend`. Once both images build successfully, CI advances
+their `stable` tags. The cluster's Argo CD Image Updater watches those tags and
+records exact image digests in the private infrastructure repository. Argo CD
+then performs the rollout. This repo's workflow only publishes images and has
+no infrastructure repository access. Actions reports publication status; rollout
+health is shown in Argo CD. Cluster configuration and workflow generation are
+maintained in the infrastructure repository.

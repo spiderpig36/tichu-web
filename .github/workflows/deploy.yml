@@ -19,9 +19,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    outputs:
-      tichu_backend: ${{ steps.tichu_backend.outputs.digest }}
-      tichu_frontend: ${{ steps.tichu_frontend.outputs.digest }}
     steps:
     - name: Check out application
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -80,6 +77,7 @@ jobs:
         labels: |
           org.opencontainers.image.source=https://github.com/spiderpig36/tichu-web
           org.opencontainers.image.revision=${{ github.sha }}
+          ch.nic-dorner.tichu.engine.revision=${{ steps.engine.outputs.revision }}
         cache-from: type=gha,scope=tichu-backend
         cache-to: type=gha,mode=max,scope=tichu-backend
     - name: Build and publish tichu-frontend
@@ -96,33 +94,20 @@ jobs:
           org.opencontainers.image.revision=${{ github.sha }}
         cache-from: type=gha,scope=tichu-frontend
         cache-to: type=gha,mode=max,scope=tichu-frontend
-  promote:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-    - name: Check out the private infrastructure repository
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        repository: spiderpig36/infrastructure
-        ref: main
-        fetch-depth: 0
-        ssh-key: ${{ secrets.INFRASTRUCTURE_SSH_KEY }}
-    - name: Set up Python
-      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-      with:
-        python-version: '3.12'
-    - name: Install manifest tooling
-      run: python -m pip install PyYAML==6.0.3
-    - name: Verify public images and update GitOps manifests
+    - name: Publish successful release tags
+      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
       env:
         SOURCE_REVISION: ${{ github.sha }}
-        RUN_NUMBER: ${{ github.run_number }}
-        TICHU_BACKEND: ${{ needs.build.outputs.tichu_backend }}
-        TICHU_FRONTEND: ${{ needs.build.outputs.tichu_frontend }}
+        TICHU_BACKEND: ${{ steps.tichu_backend.outputs.digest }}
+        TICHU_FRONTEND: ${{ steps.tichu_frontend.outputs.digest }}
       run: |
-        python scripts/promote_release.py --app tichu \
-          --revision "$SOURCE_REVISION" --run-number "$RUN_NUMBER" \
-          --image "tichu-backend=$TICHU_BACKEND" \
-          --image "tichu-frontend=$TICHU_FRONTEND"
+        set -euo pipefail
+        latest=$(git ls-remote https://github.com/spiderpig36/tichu-web.git refs/heads/main | cut -f1)
+        if [[ "$latest" != "$SOURCE_REVISION" ]]; then
+          echo "A newer source commit supersedes this build; skipped stable publication."
+          exit 0
+        fi
+        [[ "$TICHU_BACKEND" =~ ^sha256:[0-9a-f]{64}$ ]]
+        [[ "$TICHU_FRONTEND" =~ ^sha256:[0-9a-f]{64}$ ]]
+        docker buildx imagetools create --tag ghcr.io/spiderpig36/tichu-backend:stable "ghcr.io/spiderpig36/tichu-backend@$TICHU_BACKEND"
+        docker buildx imagetools create --tag ghcr.io/spiderpig36/tichu-frontend:stable "ghcr.io/spiderpig36/tichu-frontend@$TICHU_FRONTEND"

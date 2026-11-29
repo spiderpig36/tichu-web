@@ -217,3 +217,18 @@ the round ends. Calls from humans and bots use public events; polling does not
 repeat announcements, and reconnecting does not replay old calls. The synthesized
 gong respects the existing effects mute setting and browser audio unlock rules.
 Leaving a table cancels queued announcements and sounds.
+
+## Automatic production deployment
+
+Pushing to `main` runs `.github/workflows/deploy.yml`: backend tests, frontend
+type checks, Linux AMD64 image builds, and deployment to
+<https://tichu.nic-dorner.ch>. Pull requests test and build without deploying.
+The workflow checks out the engine commit pinned in `.github/engine-revision`;
+push an engine change first, then update that file to release it with this app.
+
+Images are transferred privately over verified SSH using an app-scoped release
+key stored in GitHub Actions secrets. The receiver updates only Tichu's image
+tags in the private infrastructure repository, and Argo CD performs the rollout.
+The workflow waits for the submitted images to become healthy. No laptop or
+manual infrastructure commit is needed. CI credentials, server provisioning,
+and workflow generation are maintained in the infrastructure repository.

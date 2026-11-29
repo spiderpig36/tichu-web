@@ -183,11 +183,12 @@ Redis instance; tests use unique key prefixes and remove only their own keys.
 
 ## Kubernetes
 
-The [Kubernetes deployment guide](deploy/kubernetes/README.md) covers image
-builds, shared secrets, persistent Redis, optional HTTPS ingress and upgrades.
-Render the manifests without deploying with `make k8s-render`. After configuring
-images and creating the secret as documented, deploy with `kubectl apply -k
-deploy/kubernetes`.
+Kubernetes manifests, secrets provisioning, persistent Redis, ingress, and cluster
+configuration are maintained in the private
+[infrastructure repository](https://github.com/spiderpig36/infrastructure).
+Render Tichu from that repository with
+`kubectl kustomize kubernetes/apps/tichu`. Dockerfiles and image-building
+workflows remain here and build independently of the Kubernetes manifests.
 
 
 ## Special-card creature presentation

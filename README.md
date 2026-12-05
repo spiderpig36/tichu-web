@@ -12,9 +12,9 @@ make dev
 
 Open `http://localhost:5173`. Press **Ctrl+C** in that terminal to stop both services.
 The launcher installs missing dependencies on first use, creates `.env` with a random
-signing key if absent, and leaves existing configuration intact. It uses the sibling
-engine source directly, so no package reinstall is needed after engine edits.
-Frontend changes update automatically; backend and engine edits restart the backend.
+signing key if absent, and leaves existing configuration intact. It installs the
+locked engine package from the public GitHub Pages package index. A sibling engine
+checkout is unnecessary. Frontend changes update automatically; backend edits restart the backend.
 By default games are in memory, so backend restarts clear active games. Enable Redis below to retain them.
 If a port is already occupied, the launcher reports it instead of starting a second server.
 
@@ -23,8 +23,8 @@ For separate terminals, use the commands below.
 Run the backend from `backend/`:
 
 ```sh
-uv sync
-PYTHONPATH=../../tichu/src uv run --env-file ../.env uvicorn app.main:app --host 0.0.0.0 --port 8000
+uv sync --locked
+uv run --env-file ../.env uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 The `.env` file must define a private `TICHU_JWT_SECRET`. The existing `.env.example` describes the configuration. Keep the signing key private and stable across restarts.
@@ -38,7 +38,7 @@ npm run dev
 
 Open `http://localhost:5173`. Create a table, choose friends or computer players, copy its invitation link and wait for every human seat to join. Only the host can start.
 
-For friends on the same network, open the **Network** address printed by Vite before creating/copying the invitation. A `localhost` link refers to each visitor's own computer and cannot reach your table from another device. Internet play requires hosting the frontend and Python backend at a reachable address; this implementation has not been publicly deployed.
+For friends on the same network, open the **Network** address printed by Vite before creating/copying the invitation. A `localhost` link refers to each visitor's own computer and cannot reach your table from another device. The hosted deployment is available at <https://tichu.nic-dorner.ch>.
 
 Each browser tab stores its own seat credentials in session storage. Reloading reconnects that tab. Separate tabs can claim separate seats for local testing. Exiting a table clears the local session, cards, animations and camera. It does not release or transfer the occupied seat on the server.
 
@@ -113,13 +113,14 @@ python assets/compose_music.py
 From the project root:
 
 ```sh
-PYTHONPATH=../tichu/src:backend backend/.venv/bin/python -m unittest discover -s backend/tests -v
+PYTHONPATH=backend backend/.venv/bin/python -m pytest backend/tests
 npm --prefix frontend run build
 ```
 
 The web tests cover HTTP authorization, hand redaction, invitation capacity, eight-card Grand Tichu decisions, simultaneous recipient-ordered exchange, wishes, Dog, Dragon settlement, bomb interruption, Phoenix substitutions and stale actions. Three complete seeded rounds were additionally simulated and checked for point conservation. After connecting the real RandomPlayer, three further rounds completed using its actual get_card_play decisions.
 
-The sibling `tichu` engine and combination tests, including approved regression cases, pass: 228 tests. See `assets/ENGINE_NOTES.md` for the approval scope and remaining observations.
+The engine's release workflow tests its installed wheel before publication. See
+`assets/ENGINE_NOTES.md` for historical integration notes.
 
 ## Special-card sounds
 
@@ -219,20 +220,22 @@ repeat announcements, and reconnecting does not replay old calls. The synthesize
 gong respects the existing effects mute setting and browser audio unlock rules.
 Leaving a table cancels queued announcements and sounds.
 
-## Automatic production deployment
+## Tag-based web releases
 
-Pushing to `main` runs `.github/workflows/deploy.yml`: backend tests, frontend
-type checks, Linux AMD64 image builds, and deployment to
-<https://tichu.nic-dorner.ch>. Pull requests test and build without deploying.
-The workflow checks out the engine commit pinned in `.github/engine-revision`.
-Pushing engine changes to `spiderpig36/tichu` automatically advances that file
-and triggers this build; no manual dependency update is required.
+Push a stable tag such as `v0.1.0` to publish backend and frontend image version
+`0.1.0`. `.github/workflows/deploy.yml` tests the app against the released engine
+package in `backend/uv.lock`, builds both images from this repository alone,
+and publishes their immutable version tags to the public GHCR packages
+`spiderpig36/tichu-backend` and `spiderpig36/tichu-frontend`. The GitHub Release
+records both image digests, the exact engine version, and the lockfile.
 
-Images are published to the public GHCR packages `spiderpig36/tichu-backend`
-and `spiderpig36/tichu-frontend`. Once both images build successfully, CI advances
-their `stable` tags. The cluster's Argo CD Image Updater watches those tags and
-records exact image digests in the private infrastructure repository. Argo CD
-then performs the rollout. This repo's workflow only publishes images and has
-no infrastructure repository access. Actions reports publication status; rollout
-health is shown in Argo CD. Cluster configuration and workflow generation are
-maintained in the infrastructure repository.
+Branch pushes and pull requests test and build without publishing image versions.
+To adopt a newer compatible engine package, update `backend/uv.lock` during
+normal development, then create a new web release tag. Existing versions are
+never overwritten; rerunning a completed tag verifies its source identity.
+
+Publishing a release does not deploy it. Select both images at the desired
+version or digest in the Argo CD application's Kustomize image parameters.
+No app workflow accesses infrastructure Git, pushes a source commit, or requires
+an SSH key. Cluster configuration and workflow generation remain in the private
+infrastructure repository.

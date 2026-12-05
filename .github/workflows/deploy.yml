@@ -1,8 +1,10 @@
-name: Build and deploy
+name: Build and release web
 'on':
   push:
     branches:
     - main
+    tags:
+    - v*
   pull_request:
     branches:
     - main
@@ -10,7 +12,7 @@ name: Build and deploy
 permissions:
   contents: read
 concurrency:
-  group: cx33-${{ github.workflow }}-${{ github.ref }}
+  group: web-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   build:
@@ -19,95 +21,125 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      already_published: ${{ steps.release.outputs.already_published }}
     steps:
     - name: Check out application
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
-        path: tichu-web
-    - name: Read pinned engine revision
-      id: engine
-      run: printf "revision=%s\n" "$(cat tichu-web/.github/engine-revision)" >> "$GITHUB_OUTPUT"
-    - name: Check out pinned Tichu engine
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        repository: spiderpig36/tichu
-        ref: ${{ steps.engine.outputs.revision }}
-        path: tichu
-        persist-credentials: false
     - name: Set up Python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
       with:
         python-version: '3.12'
-    - name: Test backend
-      working-directory: tichu-web/backend
+    - name: Read release identity
+      id: release
+      env:
+        RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        python -m pip install uv==0.9.28
+        python scripts/release_images.py identity --tag "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+        printf "source_date_epoch=%s\n" "$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
+    - name: Install Python tooling
+      run: python -m pip install uv==0.9.28
+    - name: Test backend against released engine
+      working-directory: backend
+      run: |
         uv sync --locked
         uv run python -m pytest tests
+    - name: Record installed engine version
+      id: engine
+      working-directory: backend
+      run: uv run python -c "from importlib.metadata import version; print('version=' + version('tichu'))" >> "$GITHUB_OUTPUT"
     - name: Set up Node
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
       with:
         node-version: '22'
         cache: npm
-        cache-dependency-path: tichu-web/frontend/package-lock.json
+        cache-dependency-path: frontend/package-lock.json
     - name: Check frontend types
-      working-directory: tichu-web/frontend
+      working-directory: frontend
       run: |
         npm ci
         npm run typecheck
     - name: Set up image builder
+      if: steps.release.outputs.already_published != 'true'
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+    - name: Build tichu-backend
+      if: steps.release.outputs.already_published != 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+      with:
+        context: .
+        file: backend/Dockerfile
+        platforms: linux/amd64
+        load: true
+        tags: ghcr.io/spiderpig36/tichu-backend:ci-${{ github.sha }}
+        labels: |
+          org.opencontainers.image.source=https://github.com/spiderpig36/tichu-web
+          org.opencontainers.image.revision=${{ github.sha }}
+          org.opencontainers.image.version=${{ steps.release.outputs.version }}
+          ch.nic-dorner.tichu.engine.version=${{ steps.engine.outputs.version }}
+        build-args: SOURCE_DATE_EPOCH=${{ steps.release.outputs.source_date_epoch }}
+        cache-from: type=gha,scope=tichu-backend
+        cache-to: type=gha,mode=max,scope=tichu-backend
+    - name: Build tichu-frontend
+      if: steps.release.outputs.already_published != 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+      with:
+        context: .
+        file: frontend/Dockerfile
+        platforms: linux/amd64
+        load: true
+        tags: ghcr.io/spiderpig36/tichu-frontend:ci-${{ github.sha }}
+        labels: |
+          org.opencontainers.image.source=https://github.com/spiderpig36/tichu-web
+          org.opencontainers.image.revision=${{ github.sha }}
+          org.opencontainers.image.version=${{ steps.release.outputs.version }}
+        build-args: SOURCE_DATE_EPOCH=${{ steps.release.outputs.source_date_epoch }}
+        cache-from: type=gha,scope=tichu-frontend
+        cache-to: type=gha,mode=max,scope=tichu-frontend
     - name: Sign in to GitHub Container Registry
-      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.already_published != 'true'
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
       with:
         registry: ghcr.io
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-    - name: Build and publish tichu-backend
-      id: tichu_backend
-      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-      with:
-        context: .
-        file: tichu-web/backend/Dockerfile
-        platforms: linux/amd64
-        push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-        tags: ghcr.io/spiderpig36/tichu-backend:${{ github.sha }}
-        labels: |
-          org.opencontainers.image.source=https://github.com/spiderpig36/tichu-web
-          org.opencontainers.image.revision=${{ github.sha }}
-          ch.nic-dorner.tichu.engine.revision=${{ steps.engine.outputs.revision }}
-        cache-from: type=gha,scope=tichu-backend
-        cache-to: type=gha,mode=max,scope=tichu-backend
-    - name: Build and publish tichu-frontend
-      id: tichu_frontend
-      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-      with:
-        context: .
-        file: tichu-web/frontend/Dockerfile
-        platforms: linux/amd64
-        push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-        tags: ghcr.io/spiderpig36/tichu-frontend:${{ github.sha }}
-        labels: |
-          org.opencontainers.image.source=https://github.com/spiderpig36/tichu-web
-          org.opencontainers.image.revision=${{ github.sha }}
-        cache-from: type=gha,scope=tichu-frontend
-        cache-to: type=gha,mode=max,scope=tichu-frontend
-    - name: Publish successful release tags
-      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    - name: Publish immutable image versions
+      if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.already_published != 'true'
       env:
-        SOURCE_REVISION: ${{ github.sha }}
-        TICHU_BACKEND: ${{ steps.tichu_backend.outputs.digest }}
-        TICHU_FRONTEND: ${{ steps.tichu_frontend.outputs.digest }}
-      run: |
-        set -euo pipefail
-        latest=$(git ls-remote https://github.com/spiderpig36/tichu-web.git refs/heads/main | cut -f1)
-        if [[ "$latest" != "$SOURCE_REVISION" ]]; then
-          echo "A newer source commit supersedes this build; skipped stable publication."
-          exit 0
-        fi
-        [[ "$TICHU_BACKEND" =~ ^sha256:[0-9a-f]{64}$ ]]
-        [[ "$TICHU_FRONTEND" =~ ^sha256:[0-9a-f]{64}$ ]]
-        docker buildx imagetools create --tag ghcr.io/spiderpig36/tichu-backend:stable "ghcr.io/spiderpig36/tichu-backend@$TICHU_BACKEND"
-        docker buildx imagetools create --tag ghcr.io/spiderpig36/tichu-frontend:stable "ghcr.io/spiderpig36/tichu-frontend@$TICHU_FRONTEND"
+        RELEASE_TAG: ${{ github.ref_name }}
+      run: python scripts/release_images.py images
+    - name: Save release metadata
+      if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.already_published != 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: web-release-metadata
+        path: release-assets/
+        if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.already_published != 'true'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+    - name: Check out release tooling
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: Fetch release metadata
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: web-release-metadata
+        path: release-assets
+    - name: Publish web release
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        RELEASE_TAG: ${{ github.ref_name }}
+      run: python scripts/release_images.py release

@@ -7,12 +7,17 @@ dependencies = [
   "fastapi==0.116.1",
   "uvicorn[standard]==0.35.0",
   "PyJWT==2.10.1",
-  "tichu",
+  "tichu>=0.0.1,<0.1.0",
   "redis>=5.2,<7",
 ]
 
+[[tool.uv.index]]
+name = "tichu-github"
+url = "https://spiderpig36.github.io/tichu/simple/"
+explicit = true
+
 [tool.uv.sources]
-tichu = { path = "../../tichu" }
+tichu = { index = "tichu-github" }
 
 [dependency-groups]
 dev = ["pytest>=8", "httpx>=0.28", "fakeredis>=2.28,<3"]

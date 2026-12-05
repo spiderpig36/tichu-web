@@ -4,7 +4,6 @@
 **/dist
 **/.env
 **/.env.*
-tichu
-tichu-web/backend
-tichu-web/assets
-tichu-web/work
+backend
+assets
+work

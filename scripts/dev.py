@@ -15,7 +15,6 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / 'backend'
 FRONTEND = ROOT / 'frontend'
-ENGINE = ROOT.parent / 'tichu' / 'src'
 
 
 def require_command(name: str) -> str:
@@ -55,10 +54,7 @@ def prepare() -> Path:
         )
         env_file.chmod(0o600)
     python = BACKEND / '.venv' / 'bin' / 'python'
-    if not python.exists() or subprocess.run(
-        [str(python), '-c', 'import redis'], capture_output=True
-    ).returncode:
-        subprocess.run([require_command('uv'), 'sync'], cwd=BACKEND, check=True)
+    subprocess.run([require_command('uv'), 'sync', '--locked'], cwd=BACKEND, check=True)
     if not (FRONTEND / 'node_modules' / 'vite' / 'bin' / 'vite.js').exists():
         subprocess.run([require_command('npm'), 'ci'], cwd=FRONTEND, check=True)
     return python
@@ -149,11 +145,11 @@ def main() -> int:
         assert_ports_available()
         python = prepare()
         environment = os.environ.copy()
-        environment['PYTHONPATH'] = os.pathsep.join([str(ENGINE), str(BACKEND), environment.get('PYTHONPATH', '')])
+        environment['PYTHONPATH'] = os.pathsep.join([str(BACKEND), environment.get('PYTHONPATH', '')])
         environment['PYTHONDONTWRITEBYTECODE'] = '1'
         environment['VITE_PROXY_TARGET'] = 'http://127.0.0.1:8000'
         commands = [
-            (BACKEND, [str(python), '-m', 'uvicorn', 'app.main:app', '--env-file', str(ROOT / '.env'), '--host', '0.0.0.0', '--port', '8000', '--reload', '--reload-dir', str(BACKEND / 'app'), '--reload-dir', str(ENGINE / 'tichu'), '--no-access-log']),
+            (BACKEND, [str(python), '-m', 'uvicorn', 'app.main:app', '--env-file', str(ROOT / '.env'), '--host', '0.0.0.0', '--port', '8000', '--reload', '--reload-dir', str(BACKEND / 'app'), '--no-access-log']),
             (FRONTEND, [require_command('node'), str(FRONTEND / 'node_modules/vite/bin/vite.js'), '--host', '0.0.0.0', '--port', '5173', '--strictPort']),
         ]
         signal.signal(signal.SIGTERM, interrupt)

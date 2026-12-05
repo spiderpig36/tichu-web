@@ -20,15 +20,15 @@ services:
       TICHU_STORAGE: ${TICHU_DOCKER_STORAGE:-redis}
       TICHU_REDIS_URL: redis://redis:6379/0
     build:
-      context: ..
-      dockerfile: tichu-web/backend/Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     depends_on:
       redis:
         condition: service_healthy
     ports:
       - "8000:8000"
     healthcheck:
-      test: ["CMD", "/workspace/tichu-web/backend/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      test: ["CMD", "/app/backend/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -36,8 +36,8 @@ services:
 
   frontend:
     build:
-      context: ..
-      dockerfile: tichu-web/frontend/Dockerfile
+      context: .
+      dockerfile: frontend/Dockerfile
       args:
         VITE_API_BASE_URL: /api
     depends_on:

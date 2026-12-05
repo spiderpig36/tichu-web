@@ -597,28 +597,16 @@ wheels = [
 [[package]]
 name = "tichu"
 version = "0.0.1"
-source = { directory = "../../tichu" }
+source = { registry = "https://spiderpig36.github.io/tichu/simple/" }
 dependencies = [
     { name = "dotenv" },
     { name = "openai" },
     { name = "textual" },
     { name = "tqdm" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "dotenv" },
-    { name = "openai" },
-    { name = "textual", specifier = ">=7.5.0" },
-    { name = "tqdm" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "mypy", specifier = ">=1.0.0" },
-    { name = "pytest", specifier = ">=8.0.0" },
-    { name = "ruff", specifier = ">=0.6.0" },
-    { name = "types-tqdm", specifier = ">=4.67.3.20260205" },
+sdist = { url = "https://github.com/spiderpig36/tichu/releases/download/v0.0.1/tichu-0.0.1.tar.gz", hash = "sha256:9a62506e2dea21c06348710fe4cbaa1293391e60903d36b80448e80f97ca0469" }
+wheels = [
+    { url = "https://github.com/spiderpig36/tichu/releases/download/v0.0.1/tichu-0.0.1-py3-none-any.whl", hash = "sha256:d7738474efcc9db0323cfe0972dd064cf59d15be1fd8335137b481f069cf3ac1" },
 ]
 
 [[package]]
@@ -645,7 +633,7 @@ requires-dist = [
     { name = "fastapi", specifier = "==0.116.1" },
     { name = "pyjwt", specifier = "==2.10.1" },
     { name = "redis", specifier = ">=5.2,<7" },
-    { name = "tichu", directory = "../../tichu" },
+    { name = "tichu", specifier = ">=0.0.1,<0.1.0", index = "https://spiderpig36.github.io/tichu/simple/" },
     { name = "uvicorn", extras = ["standard"], specifier = "==0.35.0" },
 ]
 
